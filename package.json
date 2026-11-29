@@ -20,8 +20,7 @@
     "build",
     "!build/bin",
     "!build/tests",
-    "CHANGELOG.md",
-    "DECISIONS.md"
+    "CHANGELOG.md"
   ],
   "main": "./build/index.js",
   "exports": {
@@ -42,7 +41,8 @@
     "check:changed": "node --import=@poppinss/ts-exec --enable-source-maps bin/check_changed.ts",
     "precompile": "pnpm lint",
     "compile": "tsdown && adonis-kit index build/commands && tsc --emitDeclarationOnly --declaration && copyfiles --up=1 \"stubs/**/*.stub\" build/stubs",
-    "build": "pnpm compile"
+    "build": "pnpm compile",
+    "release": "bash bin/release_check.sh"
   },
   "c8": {
     "reporter": [

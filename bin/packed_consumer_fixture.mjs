@@ -24,10 +24,7 @@ for (const entry of ['.', './types', './commands', './sqlite_backup_provider', '
   assert(path.includes('/node_modules/'), `${entry} did not resolve from installed package`)
 }
 const packageDirectory = dirname(dirname(require.resolve('@kevinjohn/adonisjs-sqlite-backup')))
-const readme = await readFile(join(packageDirectory, 'README.md'), 'utf8')
-const decisions = await readFile(join(packageDirectory, 'DECISIONS.md'), 'utf8')
-assert.match(readme, /DECISIONS\.md#updating-callers/)
-assert.match(decisions, /^### Updating callers$/m)
+assert.equal(existsSync(join(packageDirectory, 'DECISIONS.md')), false)
 
 assert.deepEqual(Object.keys(backupPackage).sort(), [
   'BACKUP_ERROR_CODES',

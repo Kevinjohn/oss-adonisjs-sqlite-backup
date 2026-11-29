@@ -382,4 +382,36 @@ test.group('Directory lock', () => {
       cleanup()
     }
   })
+
+  test('bounds damaged lock repair to one attempt and throws E_BACKUP_UNSAFE if still damaged', ({
+    assert,
+  }) => {
+    const { root, cleanup } = createTemporaryRoot()
+    const prototype = Database.prototype as {
+      exec: (this: { name: string }, sql: string) => unknown
+    }
+    const originalExec = prototype.exec
+    let attempts = 0
+    prototype.exec = function (sql) {
+      if (this.name.endsWith('/.backup.lock') && sql === 'BEGIN EXCLUSIVE') {
+        attempts += 1
+        const error = Object.assign(new Error('file is not a database'), {
+          code: 'SQLITE_NOTADB',
+        })
+        throw error
+      }
+      return originalExec.call(this, sql)
+    }
+    try {
+      assert.throws(
+        () => acquireLock(root),
+        errors.E_BACKUP_UNSAFE,
+        /remained damaged after repair/
+      )
+      assert.equal(attempts, 2)
+    } finally {
+      prototype.exec = originalExec
+      cleanup()
+    }
+  })
 })

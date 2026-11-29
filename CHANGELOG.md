@@ -35,6 +35,12 @@ own reference to the supplied configuration. See the [caller migration guide](DE
 
 ### Update error handling and Ace setup
 
+- Bound damaged lock-file repair retries in `acquireLock()` to a single repair attempt, throwing
+  `E_BACKUP_UNSAFE` if the lock file remains damaged after truncation.
+- Validate in `createBundle()` that callers pass exactly one of `livePath` or `source.database`,
+  throwing `InvalidArgumentsException` when neither or both are supplied.
+- Exclude `DECISIONS.md` from published release tarballs and align community health files and the
+  `release` package script with sibling packages.
 - Match AdonisJS's `InvalidArgumentsException` for an unconfigured connection, unsupported
   client, or missing, non-string, empty, in-memory or URI filename. This replaces
   `E_BACKUP_SOURCE` for these configuration mistakes. Keep matching `errors.E_BACKUP_SOURCE`
