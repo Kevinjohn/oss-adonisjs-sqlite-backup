@@ -333,6 +333,26 @@ Stopped-server operator helpers report these preconditions and failures:
   occurs, an `AggregateError` (`Operator database cleanup failed`) lists the lock or work failure
   first, then cleanup failures in the order they were observed.
 
+## Testing
+
+Use `fakeSqliteBackup` from `@kevinjohn/adonisjs-sqlite-backup/testing` to override methods on the
+container-bound `sqlite.backup` service for a single test. Overrides apply to both the
+`@kevinjohn/adonisjs-sqlite-backup/services/main` singleton and `app.container.make('sqlite.backup')`
+lookups, while unoverridden methods continue delegating to the real service.
+
+```ts
+import app from '@adonisjs/core/services/app'
+import backup from '@kevinjohn/adonisjs-sqlite-backup/services/main'
+import { fakeSqliteBackup } from '@kevinjohn/adonisjs-sqlite-backup/testing'
+
+using fake = await fakeSqliteBackup(app, {
+  list: () => [],
+})
+
+backup.list() // []
+// Restores automatically when `fake` leaves scope, or call `fake.restore()` early.
+```
+
 ## Supported versions
 
 Requires Node.js 24+, AdonisJS 7, Lucid 22 and better-sqlite3 13.

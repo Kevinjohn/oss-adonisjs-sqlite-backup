@@ -28,7 +28,8 @@
     "./types": "./build/src/types.js",
     "./commands": "./build/commands/main.js",
     "./services/main": "./build/services/main.js",
-    "./sqlite_backup_provider": "./build/providers/sqlite_backup_provider.js"
+    "./sqlite_backup_provider": "./build/providers/sqlite_backup_provider.js",
+    "./testing": "./build/src/testing/main.js"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -125,6 +126,7 @@
       "./index.ts",
       "./configure.ts",
       "./src/types.ts",
+      "./src/testing/main.ts",
       "./commands/db_backup.ts",
       "./commands/db_upgrade.ts",
       "./services/main.ts",
