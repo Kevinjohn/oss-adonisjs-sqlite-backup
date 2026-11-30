@@ -15,7 +15,8 @@ As a host operator, I want to retain the newest verified recovery points and rem
 | -------- | ----------- | ------------------------------------------------------------------------------- |
 | `--keep` | Number flag | Optional; defaults to configured `keep` (default 7); must be integer at least 1 |
 
-- While holding the archive lock, prune verifies each READY bundle using [the bundle verification checks](../verify-bundle/us-op-03-verify-bundle.md). An invalid publication stays in place for inspection, is excluded from `keep`, and appears in `failed`. An unexpected verification error stops the operation before any removal.
+- Prune classifies every matching directory under the archive lock before removing anything. A directory with no READY marker is unfinished. A malformed READY marker, including a dangling symlink, marks an invalid publication.
+- A regular READY marker leads to [format-1 bundle verification](../verify-bundle/us-op-03-verify-bundle.md). A damaged publication stays in place, is excluded from `keep`, and is reported in `failed`. An unexpected operational error, such as a manifest read or SQLite I/O failure, aborts before any removal, including unfinished directories.
 - Prune keeps the newest `keep` verified bundles and attempts to remove every older verified bundle and every matching unfinished directory in the scan. One run can remove more than `keep` entries.
 - For a READY bundle it removes READY first, syncs the bundle directory, then removes the directory. With trusted archive parents and cooperating writers, interruption after unpublication leaves an unfinished bundle; a failed unlink or sync is reported as a per-item failure.
 - It touches only directories matching the bundle naming pattern. Ace warns about invalid publications and removal failures and exits nonzero when either occurs.
@@ -31,9 +32,10 @@ flowchart TD
     A["Operator runs db:backup prune"] --> B["Choose keep count or configured default"]
     B --> C{"Valid keep count and lock acquired?"}
     C -->|No| D["Report refusal or lock error"]
-    C -->|Yes| V["Verify READY bundles"]
-    V -->|Unexpected error| D
-    V -->|Scan complete| E["Remove older verified bundles and unfinished directories"]
+    C -->|Yes| V["Classify and verify every candidate before deleting"]
+    V -->|Unexpected operational failure| X1["Report error and leave all directories in place"]
+    V -->|Scan complete| K["Keep invalid publications in place and reserve slots for the newest verified bundles"]
+    K --> E["Remove older verified bundles and unfinished directories"]
     E --> S{"Archive sync and lock release succeed?"}
     S -->|No| X["Report finalisation error and observed progress; exit nonzero"]
     S -->|Yes| F{"Any invalid bundle or removal failure?"}
@@ -52,16 +54,27 @@ flowchart TD
     B1 --> C["pruneBundles"]
     S0["Host supplies keep and optional lock timeout to BackupArchive.prune"] --> C
     C --> D["Validate keep, assertDirectory, acquireLock"]
-    D --> E["List bundle directories; verify READY entries and record invalid bundles"]
-    E --> F["Select older verified bundles and all unfinished entries"]
+    D --> E["listBundleDirectoryNames in name order"]
+    E --> L{"Inspect next READY marker with lstatSync"}
+    L -->|Missing| U["Track unfinished"]
+    L -->|Malformed| N["Record in failed and preserve"]
+    L -->|Regular file| V["checkBundleForRetention validates format-1 content"]
+    V -->|Damaged| N
+    V -->|Verified| W["Track verified"]
+    U --> L
+    N --> L
+    W --> L
+    L -->|Scan complete| F["Select older verified bundles and all unfinished entries"]
+    E -->|Unexpected scan error| I
+    L -->|Unexpected marker error| I
+    V -->|Unexpected operational error| I
     F --> G{"Entry has READY?"}
     G -->|Yes| G1["unlink READY and syncPath bundle"]
     G -->|No| G2["rmSync directory"]
     G1 --> G2
-    G2 --> H["Collect removed or abandoned results; record per-item exceptions"]
+    G2 --> H["Collect removed or abandoned results and per-item failures"]
     G1 -->|Failure| H
     H --> S["Sync archive if any removals"]
-    E -->|Unexpected scan or verification error| I
     S --> I["Attempt lock release"]
     I -->|Fatal error| X["Throw with progress or cleanup diagnostics where applicable"]
     I -->|No fatal error| J["Return PruneResult"]
@@ -69,4 +82,4 @@ flowchart TD
     J -->|API| R["Return result to host"]
 ```
 
-**Code references:** [command](../../commands/db_backup.ts), [service](../../src/sqlite_backup.ts), [pruneBundles](../../src/prune.ts), [lock](../../src/lock.ts), [prune tests](../../tests/prune.spec.ts).
+**Code references:** [command](../../commands/db_backup.ts), [service](../../src/sqlite_backup.ts), [pruneBundles](../../src/prune.ts), [bundle verification](../../src/bundles.ts), [SQLite checks](../../src/checks.ts), [lock](../../src/lock.ts), [prune tests](../../tests/prune.spec.ts).

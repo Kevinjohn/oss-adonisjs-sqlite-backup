@@ -2,10 +2,14 @@
 
 ## Unreleased
 
-- Pruning verifies `READY` bundles under the archive lock before removing older recovery points.
-  Invalid bundles stay in place, appear in the prune result's `failed` list, and are excluded
-  from the keep count. Unexpected verification errors stop pruning before any removals.
-- Show the stopped-server confirmation check before `OperatorDatabase.run()` in the API example.
+## 0.6.1 - 2026-11-30
+
+- Pruning verifies every `READY` bundle under the archive lock before removing older recovery
+  points or unfinished directories. Invalid publications, including malformed `READY` markers,
+  stay in place, appear in `failed` and are excluded from the keep count. An unexpected
+  verification error stops pruning before any removal. Existing format-1 bundles remain readable.
+- The stopped-server example now calls `operator.databasePath(confirmServerStopped)` before opening
+  a connection and running `operator.run(work)`.
 
 ## 0.6.0 - 2026-11-30
 
