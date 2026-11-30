@@ -17,20 +17,21 @@ As a host operator, I want to check the operator preconditions of a custom Ace c
 | `confirmServerStopped` | Boolean          | Required; `false` refuses with `Refusing without --confirm-server-stopped`                                   |
 | `work(connection)`     | Async callback   | Required for `operator.run()`; receives the primary pool's only handle, which primary Lucid queries also use |
 
-- `operator.databasePath()` is called before any connection is opened. It refuses a connection that is not `better-sqlite3` with `pool.max` of 1, an in-memory database, and a path that is not an existing regular file; it returns the file path.
-- The operator's confirmation is a precondition, not an automatic server-status probe. `operator.run()` sets `busy_timeout = 0` and `locking_mode = EXCLUSIVE` on the primary handle and takes the lock with `BEGIN EXCLUSIVE; COMMIT`. Only `SQLITE_BUSY` lock contention becomes `errors.E_BACKUP_LOCKED` with stopped-server advice and the native error as its cause. Other setup errors retain their meaning. The original native lease remains checked out throughout `run`, including when the owning pool reaps idle connections or its connection lifetime expires. Ordinary Lucid queries and transactions on the primary connection borrow that handle in sequence. The callback finishes its transactions and leaves the handle open. An overlapping call on the same `Database` throws `RuntimeException` before taking cleanup ownership.
-- `operator.run()` does not itself call `operator.databasePath()` or validate confirmation and pool configuration; the host must call the first method before opening a connection. The operator stops the server and confirms it through `confirmServerStopped`.
+- `operator.databasePath(confirmServerStopped)` checks confirmation before reading connection configuration. Call it before opening a connection. It returns the existing database file path for a primary `better-sqlite3` connection with `pool.max: 1`. An absent or unsuitable configuration raises `InvalidArgumentsException`, and an in-memory, missing or non-regular file raises `E_BACKUP_SOURCE`.
+- The host operator stops the server and confirms it through `confirmServerStopped`. `operator.run()` sets `busy_timeout = 0` and `locking_mode = EXCLUSIVE` on the primary handle and takes the lock with `BEGIN EXCLUSIVE; COMMIT`. Only `SQLITE_BUSY` lock contention becomes `errors.E_BACKUP_LOCKED` with stopped-server advice and the native error as its cause. Other setup errors retain their meaning. The original native lease remains checked out throughout `run`, including when the owning pool reaps idle connections or its connection lifetime expires. Ordinary Lucid queries and transactions on the primary connection borrow that handle in sequence. The callback finishes its transactions and leaves the handle open. An overlapping call on the same `Database` throws `RuntimeException` before taking cleanup ownership.
+- The host calls `operator.run(work)` only after a successful `databasePath(confirmServerStopped)` preflight. `run` owns the native handle and cleanup during callback execution.
 - `db.manager.closeAll()` is attempted after success and after every failure after ownership begins; overlapping calls are refused earlier. Refused owner release and Lucid or Tarn cleanup events are reported even when their cleanup promises resolve. A cleanup failure is reported alone when work succeeded, otherwise in an `AggregateError` carrying the first failure and cleanup failures in order.
 
-- The host receives the callback’s resolved value after successful cleanup. For a custom command that creates a backup using the pinned native handle, follow the [borrowed-source integration story](../integration/us-int-01-programmatic-backups.md) and finish any transaction first. [Operator implementation](../../src/operator.ts)
+- The host receives the callback’s resolved value after successful cleanup. For a custom command that creates a backup using the pinned native handle, follow the [borrowed-source integration story](../integration/us-int-01-programmatic-backups.md) and finish any transaction first. Bundles created with the borrowed handle still use manifest format 1. [Operator implementation](../../src/operator.ts)
 
 ## User flow
 
 ```mermaid
 flowchart TD
     A["Operator stops the server and runs the host command with --confirm-server-stopped"] --> B{"Confirmed, single-connection SQLite, existing file?"}
-    B -->|No| C["See refusal; fix flag or pool configuration"]
-    B -->|Yes| O{"Another operator owns this Database?"}
+    B -->|No| C["See refusal before opening a connection"]
+    B -->|Yes| P["Command starts work through the exclusive operator API"]
+    P --> O{"Another operator owns this database?"}
     O -->|Yes| X2["See overlapping operator refusal"]
     O -->|No| D{"Exclusive lock obtained?"}
     D -->|No| E["See contention advice or the original setup error; resolve the cause"]
@@ -46,8 +47,9 @@ Scope: the two public methods; the host command and its work are outside the pac
 ```mermaid
 flowchart TD
     A["Host creates OperatorDatabase(db)"] --> B["operator.databasePath(confirmServerStopped)"]
-    B -->|Refused| X["Throw before any connection is opened"]
-    B -->|Path returned| C["operator.run(work)"]
+    B --> V{"Confirmation, primary pool and on-disk file valid?"}
+    V -->|No| X["Throw before any connection is opened"]
+    V -->|Yes| C["Host receives path and calls operator.run(work)"]
     C --> C1{"Already active for this Database?"}
     C1 -->|Yes| X1["Throw without taking cleanup ownership"]
     C1 -->|No| D["Mark active; check out the original native handle"]
