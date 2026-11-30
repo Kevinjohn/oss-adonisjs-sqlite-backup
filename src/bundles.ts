@@ -1,4 +1,5 @@
 import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
+import { sign } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -12,6 +13,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { assertArchiveAuthenticity, assertManifestSignature } from './authenticity.ts'
 import { assertDirectory } from './directory.ts'
 import { assertMigrations, readMigrationRows } from './migrations.ts'
 import { readDatabaseIntegrityProblem } from './checks.ts'
@@ -23,6 +25,7 @@ import { acquireCreateLock } from './lock.ts'
 import {
   DATABASE,
   MANIFEST,
+  MANIFEST_SIGNATURE,
   READY,
   requireFormattedBundleName,
   isBundleName,
@@ -31,6 +34,7 @@ import {
 import { openDatabase, type NativeDatabase } from './native.ts'
 import { assertSafeLayout, requireBorrowedSourcePath, openOwnedSource } from './source.ts'
 import type {
+  ArchiveAuthenticity,
   BundleLocation,
   BundleManifest,
   BundleSummary,
@@ -113,7 +117,10 @@ function isMigrationManifest(value: unknown): value is NonNullable<BundleManifes
 }
 
 /** Read the manifest of a published bundle; a missing READY means the bundle does not exist yet. */
-export function readManifest(bundle: BundleLocation): BundleManifest {
+export function readManifest(
+  bundle: BundleLocation,
+  authenticity?: ArchiveAuthenticity
+): BundleManifest {
   try {
     if (!statSync(join(bundle.path, READY), { throwIfNoEntry: false })) {
       throw new E_BACKUP_INVALID(`bundle ${bundle.name} has no READY marker`)
@@ -122,6 +129,8 @@ export function readManifest(bundle: BundleLocation): BundleManifest {
     if (cause instanceof E_BACKUP_INVALID) throw cause
     throw new E_BACKUP_INVALID(`bundle ${bundle.name} READY marker cannot be read`, { cause })
   }
+  let bytes: Buffer
+  let manifest: BundleManifest
   try {
     if (
       !lstatSync(join(bundle.path, READY)).isFile() ||
@@ -129,7 +138,8 @@ export function readManifest(bundle: BundleLocation): BundleManifest {
     ) {
       throw new E_BACKUP_INVALID('expected regular READY and manifest files')
     }
-    const manifest = JSON.parse(readFileSync(join(bundle.path, MANIFEST), 'utf8')) as BundleManifest
+    bytes = readFileSync(join(bundle.path, MANIFEST))
+    manifest = JSON.parse(bytes.toString('utf8')) as BundleManifest
     if (
       manifest?.format !== 1 ||
       typeof manifest.sha256 !== 'string' ||
@@ -139,12 +149,14 @@ export function readManifest(bundle: BundleLocation): BundleManifest {
       (Object.hasOwn(manifest, 'migrations') && !isMigrationManifest(manifest.migrations))
     )
       throw new E_BACKUP_INVALID('bad shape')
-    return manifest
   } catch (cause) {
     throw new E_BACKUP_INVALID(`bundle ${bundle.name} manifest is unreadable`, {
       cause,
     })
   }
+  if (authenticity !== undefined)
+    assertManifestSignature(bundle, bytes, authenticity.verificationKey)
+  return manifest
 }
 
 /** Check a database file against a manifest: size, sha256, full integrity and FK checks. */
@@ -177,9 +189,10 @@ export function assertMatchesManifest(
 
 function assertBundleContents(
   bundle: BundleLocation,
+  authenticity?: ArchiveAuthenticity,
   options?: { propagateNativeError?: boolean }
 ): void {
-  const manifest = readManifest(bundle)
+  const manifest = readManifest(bundle, authenticity)
   assertMatchesManifest(join(bundle.path, DATABASE), manifest, `bundle ${bundle.name}`, options)
 }
 
@@ -187,9 +200,12 @@ function assertBundleContents(
  * Check a READY bundle under the caller's archive lock. Return a failure for damaged content.
  * Operational errors propagate so the caller can stop before deleting any recovery points.
  */
-export function checkBundleForRetention(bundle: BundleLocation): string | undefined {
+export function checkBundleForRetention(
+  bundle: BundleLocation,
+  authenticity?: ArchiveAuthenticity
+): string | undefined {
   try {
-    assertBundleContents(bundle, { propagateNativeError: true })
+    assertBundleContents(bundle, authenticity, { propagateNativeError: true })
   } catch (error) {
     let cause = error
     while (cause instanceof E_BACKUP_INVALID && cause.cause !== undefined) {
@@ -213,7 +229,11 @@ export function checkBundleForRetention(bundle: BundleLocation): string | undefi
  * Re-verify a published bundle in place. Lock-free: if prune unpublishes the bundle while it is
  * being checked, the result is E_BACKUP_NOT_FOUND, not a false E_BACKUP_INVALID.
  */
-export function verifyBundle(folder: string, name?: string): BundleLocation {
+export function verifyBundle(
+  folder: string,
+  name?: string,
+  authenticity?: ArchiveAuthenticity
+): BundleLocation {
   const directory = resolveFilesystemPath(folder)
   const bundle = requireSelectedBundle(directory, name)
   InternalHooks.step?.('verify:listed', bundle.path)
@@ -221,7 +241,7 @@ export function verifyBundle(folder: string, name?: string): BundleLocation {
   const wasReady = name === undefined || existsSync(join(bundle.path, READY))
   InternalHooks.step?.('verify:selected', bundle.path)
   try {
-    assertBundleContents(bundle)
+    assertBundleContents(bundle, authenticity)
     return bundle
   } catch (error) {
     if (wasReady && !existsSync(join(bundle.path, READY))) {
@@ -241,9 +261,16 @@ export function verifyBundle(folder: string, name?: string): BundleLocation {
  * after successful creation.
  */
 export async function createBundle(
-  input: CreateBundleOptions & { directory: string }
+  input: CreateBundleOptions & { directory: string; authenticity?: ArchiveAuthenticity }
 ): Promise<CreateResult> {
-  const { lockTimeoutMs = 0, requireWal = false, now = Date.now } = input
+  const { lockTimeoutMs = 0, requireWal = false, now = Date.now, authenticity } = input
+  assertArchiveAuthenticity(authenticity)
+  const signingKey = authenticity?.signingKey
+  if (authenticity !== undefined && signingKey === undefined) {
+    throw new InvalidArgumentsException(
+      'backup authenticity requires a signing key to create a bundle'
+    )
+  }
   const borrowed = input.source?.database
   const hasBorrowed = borrowed !== undefined
   const hasLivePath = input.livePath !== undefined
@@ -382,7 +409,11 @@ export async function createBundle(
     if (manifest.migrations && !isMigrationManifest(manifest.migrations)) {
       throw new E_BACKUP_INVALID('new backup has unsupported migration metadata')
     }
-    writeDurable(join(bundlePath, MANIFEST), JSON.stringify(manifest, null, 2))
+    const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2))
+    writeDurable(join(bundlePath, MANIFEST), manifestBytes)
+    if (signingKey) {
+      writeDurable(join(bundlePath, MANIFEST_SIGNATURE), sign(null, manifestBytes, signingKey))
+    }
     syncPath(bundlePath)
     InternalHooks.step?.('create:manifest', file)
     writeDurable(join(bundlePath, READY), '')

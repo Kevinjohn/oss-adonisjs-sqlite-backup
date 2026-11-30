@@ -1,9 +1,10 @@
+import { assertArchiveAuthenticity } from './authenticity.ts'
 import { createBundle, listBundles, verifyBundle } from './bundles.ts'
 import { prepareDirectory } from './directory.ts'
 import { acquireLock } from './lock.ts'
 import { pruneBundles } from './prune.ts'
 import { prepareRestore } from './restore.ts'
-import type { CreateBundleOptions } from './types.ts'
+import type { ArchiveAuthenticity, CreateBundleOptions } from './types.ts'
 
 /**
  * Standalone operations for a directory of SQLite backup bundles.
@@ -18,7 +19,26 @@ import type { CreateBundleOptions } from './types.ts'
  * ```
  */
 export class BackupArchive {
-  constructor(readonly directory: string) {}
+  #authenticity: ArchiveAuthenticity | undefined
+
+  /**
+   * Set the archive directory and optionally require Ed25519 signatures.
+   *
+   * @example
+   * ```ts
+   * const archive = new BackupArchive('storage/imported-backups', {
+   *   authenticity: { verificationKey },
+   * })
+   * archive.verify()
+   * ```
+   */
+  constructor(
+    readonly directory: string,
+    { authenticity }: { authenticity?: ArchiveAuthenticity } = {}
+  ) {
+    assertArchiveAuthenticity(authenticity)
+    this.#authenticity = authenticity
+  }
 
   /**
    * Create the archive directory or tighten its permissions to 0700.
@@ -42,7 +62,7 @@ export class BackupArchive {
    * @throws AggregateError propagated from bundle creation.
    */
   create(options: CreateBundleOptions) {
-    return createBundle({ ...options, directory: this.directory })
+    return createBundle({ ...options, directory: this.directory, authenticity: this.#authenticity })
   }
 
   /**
@@ -66,7 +86,7 @@ export class BackupArchive {
    * ```
    */
   verify(name?: string) {
-    return verifyBundle(this.directory, name)
+    return verifyBundle(this.directory, name, this.#authenticity)
   }
 
   /**
@@ -81,7 +101,11 @@ export class BackupArchive {
    * ```
    */
   prepareRestore(options: { target: string; livePath: string; name?: string }) {
-    return prepareRestore({ ...options, directory: this.directory })
+    return prepareRestore({
+      ...options,
+      directory: this.directory,
+      authenticity: this.#authenticity,
+    })
   }
 
   /**
@@ -97,7 +121,7 @@ export class BackupArchive {
    * @throws AggregateError propagated from bundle pruning.
    */
   prune(options: { keep: number; lockTimeoutMs?: number }) {
-    return pruneBundles({ ...options, directory: this.directory })
+    return pruneBundles({ ...options, directory: this.directory, authenticity: this.#authenticity })
   }
 
   /**

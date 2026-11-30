@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add opt-in Ed25519 authentication for backup manifests, including `db:upgrade` snapshots.
+  Configured verification and restore require a valid signature from the trusted host key.
+  Configured retention excludes unsigned and invalid bundles from the keep count. Format-1
+  bundles remain readable with the default configuration.
+
 ## 0.7.0 - 2026-11-30
 
 - Pruning verifies every `READY` bundle under the archive lock before removing older recovery

@@ -5,7 +5,16 @@
 import { test } from '@japa/runner'
 // @ts-expect-error better-sqlite3 does not publish declarations
 import Database from 'better-sqlite3'
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { generateKeyPairSync } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { InvalidArgumentsException, RuntimeException } from '@adonisjs/core/exceptions'
@@ -225,6 +234,48 @@ test.group('db:backup inside a booted AdonisJS + Lucid app', (group) => {
     prune.assertLogMatches(/Pruned 1 bundle/)
     assert.lengthOf(backup.list(), 1)
   }).timeout(30_000)
+
+  test('Ace creates and verifies signed backups and requires a signature with --directory', async ({
+    assert,
+  }) => {
+    const directory = join(root, 'backups')
+    const { privateKey: signingKey, publicKey: verificationKey } = generateKeyPairSync('ed25519')
+    app.config.set(
+      'backup',
+      defineConfig({ directory, authenticity: { signingKey, verificationKey } })
+    )
+    const db = await app.container.make('lucid.db')
+    await db.rawQuery('CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT)')
+    await db.table('items').insert({ body: 'live' })
+    const ace = await app.container.make('ace')
+    ace.ui.switchMode('raw')
+    const create = await ace.exec('db:backup', ['create'])
+    create.assertSucceeded()
+    const verify = await ace.exec('db:backup', ['verify'])
+    verify.assertSucceeded()
+    const backup = await app.container.make('sqlite.backup')
+    const [bundle] = backup.list()
+    const target = join(root, 'signed-restore.db')
+    const restore = await ace.exec('db:backup', ['restore-prepare', '--target', target])
+    restore.assertSucceeded()
+    assert.equal(countItems(target), 1)
+
+    unlinkSync(join(bundle!.path, 'manifest.sig'))
+    const refusedVerification = await ace.exec('db:backup', ['verify', '--directory', directory])
+    refusedVerification.assertFailed()
+    refusedVerification.assertLogMatches(/E_BACKUP_INVALID: .*manifest signature is missing/)
+    const rejectedTarget = join(root, 'rejected-restore.db')
+    const refusedRestore = await ace.exec('db:backup', [
+      'restore-prepare',
+      '--directory',
+      directory,
+      '--target',
+      rejectedTarget,
+    ])
+    refusedRestore.assertFailed()
+    refusedRestore.assertLogMatches(/E_BACKUP_INVALID: .*manifest signature is missing/)
+    assert.isFalse(existsSync(rejectedTarget))
+  })
 
   test('M13: restore-prepare --bundle stages that bundle, not the newest', async ({ assert }) => {
     const db = await app.container.make('lucid.db')

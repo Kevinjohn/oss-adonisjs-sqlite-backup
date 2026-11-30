@@ -5,6 +5,7 @@ export const BUNDLE_RE = /^bak-utc-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(
 export const READY = 'READY'
 export const DATABASE = 'db.sqlite'
 export const MANIFEST = 'manifest.json'
+export const MANIFEST_SIGNATURE = 'manifest.sig'
 export const LOCK_FILE = '.backup.lock'
 
 /** Names exist only for 2000-01-01 through 9999-12-31, so every name has a 4-digit year. */

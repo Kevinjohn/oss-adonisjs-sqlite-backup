@@ -1,4 +1,5 @@
 import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
+import { assertArchiveAuthenticity } from './authenticity.ts'
 import type { BackupConfig, BackupConfigInput } from './types.ts'
 import { assertLockTimeout } from './lock.ts'
 
@@ -31,11 +32,14 @@ export function defineConfig(input: BackupConfigInput): BackupConfig {
   }
   const lockTimeoutMs = input.lockTimeoutMs ?? 0
   assertLockTimeout(lockTimeoutMs)
+  const { authenticity } = input
+  assertArchiveAuthenticity(authenticity)
   return {
     connection: input.connection,
     directory: input.directory ?? '',
     keep,
     lockTimeoutMs,
     requireWal: input.requireWal ?? false,
+    ...(authenticity === undefined ? {} : { authenticity }),
   }
 }

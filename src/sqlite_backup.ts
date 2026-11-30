@@ -1,4 +1,5 @@
 import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
+import { assertArchiveAuthenticity } from './authenticity.ts'
 import { createBundle, listBundles, verifyBundle } from './bundles.ts'
 import { prepareDirectory } from './directory.ts'
 import { E_BACKUP_DISABLED, E_BACKUP_SOURCE } from './errors.ts'
@@ -34,6 +35,7 @@ export class SqliteBackup {
     readonly config: BackupConfig,
     database: LucidDatabaseConfig | undefined
   ) {
+    assertArchiveAuthenticity(config.authenticity)
     this.#database = database
   }
 
@@ -117,6 +119,7 @@ export class SqliteBackup {
         : undefined,
       lockTimeoutMs: this.config.lockTimeoutMs,
       requireWal: this.config.requireWal,
+      authenticity: this.config.authenticity,
       now: options.now,
     })
   }
@@ -142,7 +145,7 @@ export class SqliteBackup {
    * ```
    */
   verify(name?: string, directory?: string) {
-    return verifyBundle(this.#requireBackupDirectory(directory), name)
+    return verifyBundle(this.#requireBackupDirectory(directory), name, this.config.authenticity)
   }
 
   /**
@@ -158,6 +161,7 @@ export class SqliteBackup {
       ...input,
       directory: this.#requireBackupDirectory(input.directory),
       livePath: resolveSqliteSource(this.#database, this.config.connection),
+      authenticity: this.config.authenticity,
     })
   }
 
@@ -190,6 +194,7 @@ export class SqliteBackup {
       directory,
       keep: options.keep ?? this.config.keep,
       lockTimeoutMs: this.config.lockTimeoutMs,
+      authenticity: this.config.authenticity,
     })
   }
 }

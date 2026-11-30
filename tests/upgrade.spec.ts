@@ -3,6 +3,7 @@
  * running real migrations.
  */
 import { test } from '@japa/runner'
+import { generateKeyPairSync } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -20,6 +21,7 @@ import { BaseCommand } from '@adonisjs/core/ace'
 import { IgnitorFactory } from '@adonisjs/core/factories'
 import type { ApplicationService } from '@adonisjs/core/types'
 import { defineConfig as defineDatabaseConfig } from '@adonisjs/lucid'
+import { BackupArchive } from '../index.ts'
 import { readManifest, verifyBundle } from '../src/bundles.ts'
 import { defineConfig } from '../src/define_config.ts'
 import type { BackupConfigInput } from '../src/types.ts'
@@ -201,6 +203,34 @@ test.group('db:upgrade', (group) => {
     assert.include(booted.logs(), `Pre-upgrade backup written ${bundle.path}`)
     assert.include(booted.logs(), 'live database uses journal_mode=delete, not WAL')
     assert.deepEqual(tables(join(bundle.path, 'db.sqlite')), ['villains'])
+  })
+
+  test('signs the pre-migration bundle with the configured key', async ({ assert }) => {
+    const { privateKey: signingKey, publicKey: verificationKey } = generateKeyPairSync('ed25519')
+    const db = openDatabase(join(root, 'live.db'))
+    try {
+      db.exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+    } finally {
+      db.close()
+    }
+    writeMigration(
+      root,
+      '001_heroes',
+      "this.schema.createTable('heroes', (t) => t.increments('id'))"
+    )
+    const backups = join(root, 'backups')
+    const booted = await bootApp(root, {
+      backups,
+      backup: { authenticity: { signingKey, verificationKey } },
+    })
+    app = booted.app
+    const command = await booted.upgrade()
+    command.assertSucceeded()
+    const verifier = new BackupArchive(join(backups, 'pre-migration'), {
+      authenticity: { verificationKey },
+    })
+    assert.deepEqual(tables(join(verifier.verify().path, 'db.sqlite')), ['villains'])
+    assert.include(tables(booted.live), 'heroes')
   })
 
   test('records the configured migrations table in the pre-migration backup bundle', async ({
