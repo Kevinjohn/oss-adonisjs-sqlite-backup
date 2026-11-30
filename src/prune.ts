@@ -1,7 +1,7 @@
-import { existsSync, rmSync, unlinkSync } from 'node:fs'
+import { rmSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertDirectory } from './directory.ts'
-import { listBundleDirectoryNames } from './bundles.ts'
+import { checkBundleForRetention, listBundleDirectoryNames } from './bundles.ts'
 import { InvalidArgumentsException, RuntimeException } from '@adonisjs/core/exceptions'
 import { resolveFilesystemPath } from './paths.ts'
 import { syncPath } from './fs.ts'
@@ -25,11 +25,17 @@ export function pruneKeepProblem(keep: number): string | undefined {
 }
 
 /**
- * Keep the newest `keep` READY bundles (newest = latest name; names only increase) and remove the
- * rest. Unfinished bundles (no READY) are removed too: create holds the lock for its whole run, so
- * an unfinished bundle seen under the lock belongs to a create that crashed. Only directories
- * matching the bundle name pattern are ever touched. Per-item failures are returned in the result.
+ * Verify READY bundles before retaining the newest `keep` verified bundles and removing older
+ * verified bundles. Invalid READY bundles stay in place and are reported as per-item failures.
+ * Unfinished bundles (no READY) are removed too: create holds the lock for its whole run, so an
+ * unfinished bundle seen under the lock belongs to a create that crashed. Only directories
+ * matching the bundle name pattern are touched. Unexpected verification errors abort before removal.
  * If finalization fails, the thrown error carries the observed `pruneProgress`.
+ *
+ * @example
+ * ```ts
+ * const result = pruneBundles({ directory: 'storage/backups', keep: 7 })
+ * ```
  * @throws AggregateError propagated from lock acquisition or release, or created if pruning
  * throws a non-Error value and releasing the lock also fails.
  */
@@ -47,17 +53,26 @@ export function pruneBundles(input: {
   const lock = acquireLock(directory, lockTimeoutMs)
   let syncingArchive = false
   try {
-    const ready: string[] = []
+    const verified: string[] = []
     const unfinished: string[] = []
     for (const name of listBundleDirectoryNames(directory)) {
-      const destination = existsSync(join(directory, name, READY)) ? ready : unfinished
-      destination.push(name)
+      const path = join(directory, name)
+      if (!statSync(join(path, READY), { throwIfNoEntry: false })) {
+        unfinished.push(name)
+        continue
+      }
+      const problem = checkBundleForRetention({ name, path })
+      if (problem !== undefined) {
+        result.failed.push({ name, reason: `verification failed: ${problem}` })
+        continue
+      }
+      verified.push(name)
     }
     const remove = (name: string, into: string[]) => {
       const path = join(directory, name)
       try {
         // Unpublish first so a crash mid-removal leaves an unfinished bundle, never a broken READY one.
-        if (existsSync(join(path, READY))) {
+        if (statSync(join(path, READY), { throwIfNoEntry: false })) {
           unlinkSync(join(path, READY))
           syncPath(path)
         }
@@ -68,7 +83,7 @@ export function pruneBundles(input: {
         result.failed.push({ name, reason: String(error) })
       }
     }
-    for (const name of ready.slice(0, Math.max(0, ready.length - retainedBundleCount)))
+    for (const name of verified.slice(0, Math.max(0, verified.length - retainedBundleCount)))
       remove(name, result.removed)
     for (const name of unfinished) remove(name, result.abandoned)
     if (result.removed.length + result.abandoned.length > 0) {

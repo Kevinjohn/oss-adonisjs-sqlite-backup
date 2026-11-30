@@ -56,14 +56,14 @@ node ace db:upgrade
 
 ## Commands
 
-| Command                                                            | What it does                                                                                                     |
-| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `node ace db:backup create`                                        | Online snapshot, `integrity_check` + `foreign_key_check`, SHA-256 manifest, `READY`                              |
-| `node ace db:backup list [--directory path]`                       | Lists `READY` bundles oldest first                                                                               |
-| `node ace db:backup verify [--bundle name]`                        | Re-checks `READY`, size, SHA-256 and SQLite integrity (default: newest)                                          |
-| `node ace db:backup restore-prepare --target path [--bundle name]` | Stages and verifies a copy at `--target` without touching the live file                                          |
-| `node ace db:backup prune [--keep n]`                              | Keeps the newest `READY` bundles according to config `keep` (default `7`) or `--keep` and clears unfinished runs |
-| `node ace db:upgrade [--no-schema-generate]`                       | Runs pending Lucid migrations after the [pre-migration backup check](#upgrading-a-database)                      |
+| Command                                                            | What it does                                                                                                      |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `node ace db:backup create`                                        | Online snapshot, `integrity_check` + `foreign_key_check`, SHA-256 manifest, `READY`                               |
+| `node ace db:backup list [--directory path]`                       | Lists `READY` bundles oldest first                                                                                |
+| `node ace db:backup verify [--bundle name]`                        | Re-checks `READY`, size, SHA-256 and SQLite integrity (default: newest)                                           |
+| `node ace db:backup restore-prepare --target path [--bundle name]` | Stages and verifies a copy at `--target` without touching the live file                                           |
+| `node ace db:backup prune [--keep n]`                              | Keeps the newest verified bundles according to config `keep` (default `7`) or `--keep` and clears unfinished runs |
+| `node ace db:upgrade [--no-schema-generate]`                       | Runs pending Lucid migrations after the [pre-migration backup check](#upgrading-a-database)                       |
 
 ## Service and configuration
 
@@ -120,9 +120,11 @@ Override service methods with `using fake = await fakeSqliteBackup(app, { list: 
 - **Separate local directory, WAL mode.** The backup root must not contain the live database, must
   live on a local filesystem (not NFS, for `.backup.lock`), and should use WAL mode (`requireWal`).
 - **Run outside HTTP requests.** Bundle creation awaits the native online backup, then performs
-  synchronous filesystem and database integrity checks. Run it via Ace or a scheduled worker.
-- **Verify before pruning.** `prune` counts `READY` markers without re-hashing databases; run
-  `db:backup verify` before pruning if you rely on a specific recovery point.
+  synchronous filesystem and database integrity checks. Pruning performs those checks for each
+  `READY` bundle under the archive lock. Run both operations via Ace or a scheduled worker.
+- **Retention counts verified bundles.** Pruning reports invalid `READY` bundles and leaves them
+  in place for inspection. Ace exits nonzero when it reports a bundle failure. An unexpected
+  verification error such as a disk read failure stops the run before pruning begins.
 
 ## Errors
 

@@ -90,6 +90,7 @@ export class OperatorDatabase {
   /**
    * Run on the primary connection's pinned native handle, then attempt to close all managed Lucid
    * connections. The callback must finish its transactions and leave the borrowed handle open.
+   * Call `databasePath(confirmServerStopped)` before opening a connection.
    * Concurrent calls on the same Database are refused before cleanup ownership is taken.
    * Only SQLITE_BUSY during exclusive-lock acquisition receives stopped-server advice; other
    * failures retain their meaning. An isolated work or cleanup failure is thrown unchanged. When
@@ -98,6 +99,7 @@ export class OperatorDatabase {
    *
    * @example
    * ```ts
+   * operator.databasePath(confirmServerStopped)
    * const bundle = await operator.run(async (database) => {
    *   archive.prepareDirectory()
    *   return archive.create({ source: { database } })

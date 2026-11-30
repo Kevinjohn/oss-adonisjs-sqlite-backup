@@ -173,7 +173,9 @@ export class SqliteBackup {
   }
 
   /**
-   * Remove unfinished bundles and retain the newest published bundles.
+   * Remove unfinished bundles and keep the newest verified bundles.
+   * Invalid READY bundles stay in place and are reported in `failed`. Unexpected verification
+   * errors stop pruning before any bundles are removed.
    *
    * @example
    * ```ts

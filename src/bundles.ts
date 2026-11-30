@@ -114,8 +114,13 @@ function isMigrationManifest(value: unknown): value is NonNullable<BundleManifes
 
 /** Read the manifest of a published bundle; a missing READY means the bundle does not exist yet. */
 export function readManifest(bundle: BundleLocation): BundleManifest {
-  if (!existsSync(join(bundle.path, READY))) {
-    throw new E_BACKUP_INVALID(`bundle ${bundle.name} has no READY marker`)
+  try {
+    if (!statSync(join(bundle.path, READY), { throwIfNoEntry: false })) {
+      throw new E_BACKUP_INVALID(`bundle ${bundle.name} has no READY marker`)
+    }
+  } catch (cause) {
+    if (cause instanceof E_BACKUP_INVALID) throw cause
+    throw new E_BACKUP_INVALID(`bundle ${bundle.name} READY marker cannot be read`, { cause })
   }
   try {
     if (
@@ -126,7 +131,7 @@ export function readManifest(bundle: BundleLocation): BundleManifest {
     }
     const manifest = JSON.parse(readFileSync(join(bundle.path, MANIFEST), 'utf8')) as BundleManifest
     if (
-      manifest.format !== 1 ||
+      manifest?.format !== 1 ||
       typeof manifest.sha256 !== 'string' ||
       typeof manifest.createdAt !== 'string' ||
       !Number.isFinite(Date.parse(manifest.createdAt)) ||
@@ -143,7 +148,12 @@ export function readManifest(bundle: BundleLocation): BundleManifest {
 }
 
 /** Check a database file against a manifest: size, sha256, full integrity and FK checks. */
-export function assertMatchesManifest(path: string, manifest: BundleManifest, label: string): void {
+export function assertMatchesManifest(
+  path: string,
+  manifest: BundleManifest,
+  label: string,
+  { propagateNativeError = false }: { propagateNativeError?: boolean } = {}
+): void {
   let matches: boolean
   try {
     const stat = lstatSync(path)
@@ -158,8 +168,45 @@ export function assertMatchesManifest(path: string, manifest: BundleManifest, la
     throw new E_BACKUP_INVALID(`${label}: checksum does not match manifest`)
   }
   const problem = readDatabaseIntegrityProblem(path)
-  if (problem) throw new E_BACKUP_INVALID(`${label}: ${problem}`)
+  if (problem) {
+    if (propagateNativeError && 'cause' in problem) throw problem.cause
+    throw new E_BACKUP_INVALID(`${label}: ${problem.message}`)
+  }
   if (manifest.migrations) assertMigrations(path, manifest.migrations)
+}
+
+function assertBundleContents(
+  bundle: BundleLocation,
+  options?: { propagateNativeError?: boolean }
+): void {
+  const manifest = readManifest(bundle)
+  assertMatchesManifest(join(bundle.path, DATABASE), manifest, `bundle ${bundle.name}`, options)
+}
+
+/**
+ * Check a READY bundle under the caller's archive lock. Return a failure for damaged content.
+ * Operational errors propagate so the caller can stop before deleting any recovery points.
+ */
+export function checkBundleForRetention(bundle: BundleLocation): string | undefined {
+  try {
+    assertBundleContents(bundle, { propagateNativeError: true })
+  } catch (error) {
+    let cause = error
+    while (cause instanceof E_BACKUP_INVALID && cause.cause !== undefined) {
+      cause = cause.cause
+    }
+    const code = (cause as NodeJS.ErrnoException | undefined)?.code ?? ''
+    if (
+      cause instanceof E_BACKUP_INVALID ||
+      cause instanceof SyntaxError ||
+      code === 'ENOENT' ||
+      code === 'SQLITE_NOTADB' ||
+      /^SQLITE_CORRUPT(?:_|$)/.test(code)
+    ) {
+      return error instanceof Error ? error.message : String(error)
+    }
+    throw cause
+  }
 }
 
 /**
@@ -174,8 +221,7 @@ export function verifyBundle(folder: string, name?: string): BundleLocation {
   const wasReady = name === undefined || existsSync(join(bundle.path, READY))
   InternalHooks.step?.('verify:selected', bundle.path)
   try {
-    const manifest = readManifest(bundle)
-    assertMatchesManifest(join(bundle.path, DATABASE), manifest, `bundle ${bundle.name}`)
+    assertBundleContents(bundle)
     return bundle
   } catch (error) {
     if (wasReady && !existsSync(join(bundle.path, READY))) {
@@ -313,7 +359,7 @@ export async function createBundle(
       journal.close()
     }
     const problem = readDatabaseIntegrityProblem(file)
-    if (problem) throw new E_BACKUP_INVALID(`new backup failed: ${problem}`)
+    if (problem) throw new E_BACKUP_INVALID(`new backup failed: ${problem.message}`)
     chmodSync(file, 0o400)
     syncPath(file)
     InternalHooks.step?.('create:checked', file)

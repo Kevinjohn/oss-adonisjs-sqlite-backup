@@ -2,10 +2,12 @@ import { prepared } from './helpers.ts'
 import { test } from '@japa/runner'
 // @ts-expect-error better-sqlite3 does not publish declarations
 import Database from 'better-sqlite3'
-import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import fs, { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { createBundle, listBundles } from '../src/bundles.ts'
+import { mock } from 'node:test'
+import { createBundle, listBundles, verifyBundle } from '../src/bundles.ts'
 import { defineConfig } from '../src/define_config.ts'
 import { InternalHooks } from '../src/internal_hooks.ts'
 import { acquireLock } from '../src/lock.ts'
@@ -42,7 +44,9 @@ test.group('pruneBundles', (group) => {
     return names
   }
 
-  test('keeps the newest READY bundles and removes crashed unfinished ones', async ({ assert }) => {
+  test('keeps the newest verified bundles and removes crashed unfinished ones', async ({
+    assert,
+  }) => {
     const names = await createMany(4)
     const crashed = join(directory, 'bak-utc-20010101-000000-000')
     mkdirSync(crashed)
@@ -60,6 +64,128 @@ test.group('pruneBundles', (group) => {
     assert.isTrue(existsSync(join(directory, 'not-a-bundle')))
     assert.isTrue(existsSync(join(directory, 'bak-utc-20010101-000000-001')))
     assert.isTrue(existsSync(live))
+  })
+
+  test('counts only verified recovery points and retains invalid publications for diagnosis', async ({
+    assert,
+  }) => {
+    const [excess, retained] = await createMany(2)
+    const malformed = await createBundle(prepared({ livePath: live, directory }))
+    const badJournal = await createBundle(prepared({ livePath: live, directory }))
+    const malformedManifest = join(malformed.path, 'manifest.json')
+    const journalManifest = join(badJournal.path, 'manifest.json')
+    chmodSync(malformedManifest, 0o600)
+    writeFileSync(malformedManifest, '{')
+    chmodSync(journalManifest, 0o600)
+    writeFileSync(
+      journalManifest,
+      JSON.stringify({
+        ...badJournal.manifest,
+        migrations: { table: 'adonis_schema', count: 1, last: 'create_items' },
+      })
+    )
+
+    const result = pruneBundles({ directory, keep: 1 })
+
+    assert.deepEqual(result.removed, [excess])
+    assert.deepEqual(result.abandoned, [])
+    assert.deepEqual(
+      result.failed.map(({ name }) => name),
+      [malformed.name, badJournal.name]
+    )
+    assert.match(result.failed[0]!.reason, /verification failed: .*manifest is unreadable/)
+    assert.match(result.failed[1]!.reason, /verification failed: .*journal .*does not match/)
+    assert.isTrue(existsSync(join(malformed.path, 'READY')))
+    assert.isTrue(existsSync(join(badJournal.path, 'READY')))
+    assert.equal(verifyBundle(directory, retained).name, retained)
+  })
+
+  test('preserves all bundles and releases the lock on a manifest read error', async ({
+    assert,
+  }) => {
+    const names = await createMany(3)
+    const unfinished = join(directory, 'bak-utc-20010101-000000-000')
+    mkdirSync(unfinished)
+    const manifest = join(directory, names.at(-1)!, 'manifest.json')
+    const readError = Object.assign(new Error('manifest read I/O error'), { code: 'EIO' })
+    const originalRead = fs.readFileSync
+    const read = mock.method(fs, 'readFileSync', (...args: Parameters<typeof originalRead>) => {
+      if (args[0] === manifest) throw readError
+      return originalRead(...args)
+    })
+    syncBuiltinESMExports()
+    let failure: unknown
+    try {
+      pruneBundles({ directory, keep: 1 })
+    } catch (error) {
+      failure = error
+    } finally {
+      read.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.strictEqual(failure, readError)
+    assert.isTrue(existsSync(unfinished))
+    for (const name of names) assert.equal(verifyBundle(directory, name).name, name)
+    acquireLock(directory).release()
+  })
+
+  test('preserves verified recovery points when SQLite reports an operational I/O error', async ({
+    assert,
+  }) => {
+    const names = await createMany(3)
+    const database = join(directory, names.at(-1)!, 'db.sqlite')
+    const readError = Object.assign(new Error('integrity check I/O error'), {
+      code: 'SQLITE_IOERR_READ',
+    })
+    const prototype = Database.prototype as {
+      pragma(this: { name: string }, sql: string): unknown
+    }
+    const originalPragma = prototype.pragma
+    prototype.pragma = function (sql) {
+      if (this.name === database && sql === 'integrity_check') throw readError
+      return originalPragma.call(this, sql)
+    }
+    let failure: unknown
+    try {
+      pruneBundles({ directory, keep: 1 })
+    } catch (error) {
+      failure = error
+    } finally {
+      prototype.pragma = originalPragma
+    }
+    assert.strictEqual(failure, readError)
+    for (const name of names) assert.equal(verifyBundle(directory, name).name, name)
+    acquireLock(directory).release()
+  })
+
+  test('preserves the verification error when the READY marker cannot be inspected', async ({
+    assert,
+  }) => {
+    const [name] = await createMany(1)
+    const marker = join(directory, name!, 'READY')
+    const readError = Object.assign(new Error('READY metadata I/O error'), { code: 'EIO' })
+    const originalStat = fs.statSync
+    // Let prune's scan see the published marker, then fail verification's metadata read.
+    let inspected = false
+    const stat = mock.method(fs, 'statSync', (...args: Parameters<typeof originalStat>) => {
+      if (args[0] === marker) {
+        if (inspected) throw readError
+        inspected = true
+      }
+      return originalStat(...args)
+    })
+    syncBuiltinESMExports()
+    let failure: unknown
+    try {
+      pruneBundles({ directory, keep: 1 })
+    } catch (error) {
+      failure = error
+    } finally {
+      stat.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.strictEqual(failure, readError)
+    assert.equal(verifyBundle(directory, name).name, name)
   })
 
   test('refuses while another process holds the lock and removes nothing', async ({ assert }) => {
