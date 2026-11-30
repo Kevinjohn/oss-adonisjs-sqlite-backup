@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import {
   chmodSync,
   closeSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -403,16 +404,15 @@ test.group('rules the review found untested', (group) => {
   })
 
   test('M10: list and prune order by name, not by directory order', async ({ assert }) => {
+    makeLiveDatabase(live).close()
+    const fixture = await createBundle(
+      prepared({ livePath: live, directory: join(root, 'fixture'), now: () => T })
+    )
+    prepared({ directory })
     const names = [3, 1, 4, 0, 2].map((i) => requireFormattedBundleName(T + i))
     for (const name of names) {
-      mkdirSync(join(directory, name), { recursive: true })
-      writeFileSync(join(directory, name, 'READY'), '')
-      writeFileSync(
-        join(directory, name, 'manifest.json'),
-        JSON.stringify({ format: 1, sha256: 'unused', createdAt: new Date(T).toISOString() })
-      )
+      cpSync(fixture.path, join(directory, name), { recursive: true })
     }
-    prepared({ directory })
     const sorted = [...names].sort()
     assert.deepEqual(
       listBundles(directory).map((b) => b.name),

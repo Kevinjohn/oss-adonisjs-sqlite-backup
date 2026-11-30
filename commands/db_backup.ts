@@ -49,7 +49,7 @@ export default class DbBackup extends BaseCommand {
 
   #reportPruneFailures(failures: PruneResult['failed']) {
     for (const failure of failures) {
-      this.logger.warning(`could not remove ${failure.name}: ${failure.reason}`)
+      this.logger.warning(`could not prune ${failure.name}: ${failure.reason}`)
     }
   }
 

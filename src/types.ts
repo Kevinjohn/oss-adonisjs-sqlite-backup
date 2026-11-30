@@ -105,13 +105,20 @@ export interface CreateResult extends BundleSummary {
   warnings: string[]
 }
 
-/** Result of `prune`. */
+/**
+ * Result of `prune`.
+ *
+ * @example
+ * ```ts
+ * const result: PruneResult = archive.prune({ keep: 7 })
+ * ```
+ */
 export interface PruneResult {
-  /** READY bundles removed beyond `keep`, oldest first. */
+  /** Verified bundles removed beyond `keep`, oldest first. */
   removed: string[]
   /** Unfinished bundles (no READY) removed; only possible while holding the lock. */
   abandoned: string[]
-  /** Bundles that could not be removed, with the reason. These do not cause prune to throw. */
+  /** Invalid READY bundles left in place and bundles whose removal failed, with reasons. */
   failed: Array<{ name: string; reason: string }>
 }
 

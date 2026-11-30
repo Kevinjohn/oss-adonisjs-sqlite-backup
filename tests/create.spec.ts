@@ -488,7 +488,7 @@ test.group('createBundle', (group) => {
     assert.isNull(readDatabaseIntegrityProblem(path))
     overwrite(path, 4096 * 40, 'zzzzzzzzzzzz') // page header, not row text
     assert.isNotNull(readDatabaseIntegrityProblem(path))
-    assert.match(readDatabaseIntegrityProblem(join(root, 'missing.db'))!, /cannot open/)
+    assert.match(readDatabaseIntegrityProblem(join(root, 'missing.db'))!.message, /cannot open/)
   })
 
   test('readDatabaseIntegrityProblem reports an index that disagrees with its table', async ({
@@ -507,7 +507,7 @@ test.group('createBundle', (group) => {
     // Change one key inside the index leaf: the file stays readable, integrity_check returns rows.
     overwrite(path, rootPage * 4096 - 8, 'zzzz')
     assert.equal(
-      readDatabaseIntegrityProblem(path),
+      readDatabaseIntegrityProblem(path)?.message,
       'integrity_check: row 1 missing from index small_k'
     )
   })
