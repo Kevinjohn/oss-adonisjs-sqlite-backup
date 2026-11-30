@@ -1,3 +1,4 @@
+import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
 import { prepared } from './helpers.ts'
 // @ts-expect-error better-sqlite3 does not publish declarations
 import Database from 'better-sqlite3'
@@ -577,5 +578,33 @@ test.group('createBundle', (group) => {
       assert.equal(code(error), 'E_BACKUP_SOURCE')
     }
     assert.isFalse(existsSync(join(root, 'missing.db')))
+  })
+
+  test('rejects createBundle when neither or both of livePath and source.database are provided', async ({
+    assert,
+  }) => {
+    const live = join(root, 'live.db')
+    const db = makeLiveDatabase(live)
+    const directory = join(root, 'b')
+    try {
+      await assert.rejects(
+        () =>
+          createBundle({
+            directory,
+          } as unknown as Parameters<typeof createBundle>[0]),
+        InvalidArgumentsException
+      )
+      await assert.rejects(
+        () =>
+          createBundle({
+            directory,
+            livePath: live,
+            source: { database: db },
+          } as unknown as Parameters<typeof createBundle>[0]),
+        InvalidArgumentsException
+      )
+    } finally {
+      db.close()
+    }
   })
 })

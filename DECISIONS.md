@@ -34,11 +34,6 @@ Create `archive` with `new BackupArchive(directory)` and `operator` with
 `new OperatorDatabase(db)`. See [standalone backup and restore](README.md#service-and-configuration)
 and [stopped-server commands](README.md#stopped-server-operator-commands) for usage.
 
-CapacityLens currently pins an earlier release. At its next adoption, update archive reads in
-diagnostics and installation reset, the operator database calls in owner recovery, company
-initialization and installation reset, and the backup, restore, diagnostics and upgrade tests
-that exercise those APIs.
-
 Configuration mistakes in Lucid source lookup use AdonisJS’s `InvalidArgumentsException`.
 Update code that matched `E_BACKUP_SOURCE` for a missing connection, unsupported client or
 invalid configured filename. That package code still covers operational source failures such

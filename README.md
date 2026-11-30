@@ -1,9 +1,26 @@
 # SQLite backup for AdonisJS
 
+[![checks](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/actions/workflows/checks.yml)
+[![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933)](package.json)
+[![AdonisJS 7](https://img.shields.io/badge/AdonisJS-7-5a45ff)](https://adonisjs.com)
+
 > Pre-release. Installed from GitHub releases; not published to npm.
 
 Verified, immutable backup bundles of a Lucid SQLite database, and a prepare-only restore that
 stages a checked copy without touching the live file.
+
+## Quick start
+
+```sh
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.5.0/kevinjohn-adonisjs-sqlite-backup-0.5.0.tgz
+node ace configure @kevinjohn/adonisjs-sqlite-backup
+node ace db:backup create
+node ace db:backup verify
+node ace db:upgrade
+```
+
+Set `BACKUP_DIR` (or `directory` in `config/backup.ts`) to a directory outside your database file's
+folder before running `db:backup create`.
 
 ## Install
 

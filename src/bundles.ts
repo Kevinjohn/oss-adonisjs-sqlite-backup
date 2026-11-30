@@ -1,3 +1,4 @@
+import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
 import {
   chmodSync,
   existsSync,
@@ -198,7 +199,14 @@ export async function createBundle(
 ): Promise<CreateResult> {
   const { lockTimeoutMs = 0, requireWal = false, now = Date.now } = input
   const borrowed = input.source?.database
-  const livePath = borrowed
+  const hasBorrowed = borrowed !== undefined
+  const hasLivePath = input.livePath !== undefined
+  if (hasBorrowed === hasLivePath) {
+    throw new InvalidArgumentsException(
+      'createBundle requires exactly one of livePath or source.database'
+    )
+  }
+  const livePath = hasBorrowed
     ? requireBorrowedSourcePath(borrowed)
     : resolveFilesystemPath(input.livePath!)
   const directory = resolveFilesystemPath(input.directory)

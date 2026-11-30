@@ -111,6 +111,14 @@ function truncateLockFile(path: string): void {
  * @throws AggregateError propagated from native lock acquisition.
  */
 export function acquireLock(directory: string, timeoutMs = 0): DirectoryLock {
+  return acquireLockAttempt(directory, timeoutMs, false)
+}
+
+function acquireLockAttempt(
+  directory: string,
+  timeoutMs: number,
+  repaired: boolean
+): DirectoryLock {
   assertLockTimeout(timeoutMs)
   const path = join(resolveFilesystemPath(directory), LOCK_FILE)
   const stat = lstatSync(path, { throwIfNoEntry: false })
@@ -131,9 +139,14 @@ export function acquireLock(directory: string, timeoutMs = 0): DirectoryLock {
       })
     }
     if (!code || !DAMAGED.has(code)) throw error
+    if (repaired) {
+      throw new E_BACKUP_UNSAFE(`lock file ${path} remained damaged after repair`, {
+        cause: error,
+      })
+    }
     InternalHooks.step?.('lock:damaged', path)
     truncateLockFile(path)
-    return acquireLock(directory, timeoutMs)
+    return acquireLockAttempt(directory, timeoutMs, true)
   }
   const reference = LocalLockRegistry.register(path, handle)
   let released = false
