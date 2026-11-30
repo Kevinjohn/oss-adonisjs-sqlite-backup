@@ -87,13 +87,49 @@ For apps without a booted AdonisJS container, instantiate `new BackupArchive('st
 from `@kevinjohn/adonisjs-sqlite-backup`. For the standalone `archive.create()` method, use
 `migrationsTable` to override `adonis_schema`. See the [programmatic backup guide](user-stories/integration/us-int-01-programmatic-backups.md).
 
+### Authenticating off-host backups
+
+For bundles transferred through shared storage or imported from another host, configure
+`authenticity` with trusted Ed25519 keys kept outside the archive. Load the keys from a protected
+host directory or secret store. On the host that creates backups, set both keys in `config/backup.ts`.
+
+```ts
+import { createPrivateKey, createPublicKey } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { defineConfig } from '@kevinjohn/adonisjs-sqlite-backup'
+
+export default defineConfig({
+  directory: 'storage/backups',
+  authenticity: {
+    verificationKey: createPublicKey(readFileSync('/etc/backup/trusted-public.pem')),
+    signingKey: createPrivateKey(readFileSync('/etc/backup/signing-private.pem')),
+  },
+})
+```
+
+For standalone operations, pass the same options to `new BackupArchive(directory, { authenticity })`.
+On a recovery host, load only the trusted `verificationKey`. Creation requires the matching
+`signingKey`. Copy the whole bundle, including `manifest.sig`, to a private local archive directory
+before running `verify` or `restore-prepare`. The Ace `--directory` override uses the app's
+configured key. The signature covers the exact bytes of `manifest.json`, whose SHA-256 checksum
+binds it to the database file. Keep the manifest bytes intact during transfer. Authentication
+covers bundle contents. Select the intended recovery point using trusted records.
+
+When authenticity is configured, `verify` and `restore-prepare` reject missing or invalid signatures
+with `E_BACKUP_INVALID`. Prune leaves those bundles in place, reports them in `failed`, and excludes
+them from the keep count. An older unsigned format-1 bundle remains readable without `authenticity`.
+When adding enforcement to an existing recovery workflow, create a fresh signed backup first.
+For recovery from a prior unsigned bundle, assess its provenance and use a separate archive
+configuration without authenticity only for a trusted copy. When rotating the signing key, retain
+the previous trusted public key to verify and restore bundles created with that key.
+
 ## Upgrading a database
 
 `db:upgrade` uses Lucid's primary `better-sqlite3` connection and its configured migration table.
 It runs migrations without making a bundle for an in-memory database or a database with no tables.
 Otherwise it writes a verified bundle to the `pre-migration` subdirectory of the configured backup
 directory, or to `<database>.backups` beside the database when no directory is configured. It uses
-the same `lockTimeoutMs` and `requireWal` settings as `db:backup create`.
+the same `lockTimeoutMs`, `requireWal` and `authenticity` settings as `db:backup create`.
 
 Prune scans the resolved archive root. A separate `pre-migration` directory stays outside that
 scan. Its bundles can become subject to retention if it resolves to the archive root through a

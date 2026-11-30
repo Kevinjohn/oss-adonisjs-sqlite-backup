@@ -8,7 +8,7 @@ import { syncPath } from './fs.ts'
 import { InternalHooks } from './internal_hooks.ts'
 import { acquireLock } from './lock.ts'
 import { READY } from './names.ts'
-import type { PruneProgress, PruneResult } from './types.ts'
+import type { ArchiveAuthenticity, PruneProgress, PruneResult } from './types.ts'
 
 function attachProgress(error: unknown, progress: PruneProgress): Error {
   const failure =
@@ -43,6 +43,7 @@ export function pruneBundles(input: {
   directory: string
   keep: number
   lockTimeoutMs?: number
+  authenticity?: ArchiveAuthenticity
 }): PruneResult {
   const { keep: retainedBundleCount, lockTimeoutMs = 0 } = input
   const directory = resolveFilesystemPath(input.directory)
@@ -63,7 +64,7 @@ export function pruneBundles(input: {
         continue
       }
       const problem = marker.isFile()
-        ? checkBundleForRetention({ name, path })
+        ? checkBundleForRetention({ name, path }, input.authenticity)
         : 'expected a regular READY file'
       if (problem !== undefined) {
         result.failed.push({ name, reason: `verification failed: ${problem}` })

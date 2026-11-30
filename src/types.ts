@@ -1,3 +1,5 @@
+import type { KeyObject } from 'node:crypto'
+
 /** The native driver operations this package uses. */
 export interface NativeDatabase {
   exec(sql: string): unknown
@@ -36,6 +38,26 @@ export interface DirectoryLock {
   release(): void
 }
 
+/**
+ * Trusted Ed25519 keys supplied by the host. A public key alone enables verification and
+ * refuses bundle creation.
+ *
+ * @example
+ * ```ts
+ * import { createPublicKey } from 'node:crypto'
+ * import { readFileSync } from 'node:fs'
+ * import type { ArchiveAuthenticity } from '@kevinjohn/adonisjs-sqlite-backup'
+ *
+ * const authenticity: ArchiveAuthenticity = {
+ *   verificationKey: createPublicKey(readFileSync('/etc/backup/trusted-public.pem')),
+ * }
+ * ```
+ */
+export interface ArchiveAuthenticity {
+  readonly verificationKey: KeyObject
+  readonly signingKey?: KeyObject
+}
+
 /** Options accepted by `defineConfig` in `config/backup.ts`. */
 export interface BackupConfigInput {
   /** Lucid connection to back up. Defaults to the primary connection (`database.connection`). */
@@ -48,6 +70,8 @@ export interface BackupConfigInput {
   lockTimeoutMs?: number
   /** Refuse non-WAL sources instead of warning. Default false. */
   requireWal?: boolean
+  /** Sign new manifests and require authentication when checking bundles. */
+  authenticity?: ArchiveAuthenticity
 }
 
 /** Config after defaults are applied. */
@@ -57,6 +81,7 @@ export interface BackupConfig {
   keep: number
   lockTimeoutMs: number
   requireWal: boolean
+  authenticity?: ArchiveAuthenticity
 }
 
 /** The part of Lucid's `config/database.ts` the package reads. */

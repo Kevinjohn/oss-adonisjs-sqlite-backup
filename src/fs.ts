@@ -34,10 +34,10 @@ export function writeAll(
 }
 
 /** Create `path` exclusively with read-only mode, write `data`, fsync. */
-export function writeDurable(path: string, data: string): void {
+export function writeDurable(path: string, data: string | Buffer): void {
   const fd = openSync(path, 'wx', 0o400)
   try {
-    writeAll(fd, Buffer.from(data))
+    writeAll(fd, typeof data === 'string' ? Buffer.from(data) : data)
     fsyncSync(fd)
     InternalHooks.durability?.('write', path)
   } finally {

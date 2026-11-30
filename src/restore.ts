@@ -8,6 +8,7 @@ import { InternalHooks } from './internal_hooks.ts'
 import { DATABASE, READY } from './names.ts'
 import { resolveFilesystemPath } from './paths.ts'
 import { isWithin, normalizeConfiguredSqliteFilename } from './source.ts'
+import type { ArchiveAuthenticity } from './types.ts'
 
 /** Exists in any form, including a dangling symlink (unlike existsSync). */
 const existsIncludingDanglingSymlink = (path: string) =>
@@ -23,6 +24,7 @@ export function prepareRestore(input: {
   target: string
   livePath: string
   name?: string
+  authenticity?: ArchiveAuthenticity
 }): { bundle: string; target: string } {
   // resolveFilesystemPath drops a trailing slash after a missing segment, and the as-given check below would
   // follow a dangling symlink through it.
@@ -57,7 +59,7 @@ export function prepareRestore(input: {
     throw new E_BACKUP_UNSAFE(`restore target ${target} is in the backup folder`)
   }
   const bundle = requireSelectedBundle(directory, input.name)
-  const manifest = readManifest(bundle)
+  const manifest = readManifest(bundle, input.authenticity)
   const source = join(bundle.path, DATABASE)
   InternalHooks.step?.('restore:checked', target)
   try {

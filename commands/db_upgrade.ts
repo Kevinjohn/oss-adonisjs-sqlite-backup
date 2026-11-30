@@ -51,14 +51,14 @@ export default class DbUpgrade extends BaseCommand {
       const directory = preMigrationBackupDirectory(dbPath, config?.directory)
       assertSafeLayout(resolveFilesystemPath(dbPath), resolveFilesystemPath(directory))
       prepareDirectory(directory)
-      // The same journal table, lock timeout and WAL requirement as db:backup, read from the
-      // connection being migrated.
+      // Use the journal table for the connection being migrated and the application's backup policy.
       const bundle = await createBundle({
         livePath: dbPath,
         directory,
         migrationsTable: connectionConfig.migrations?.tableName,
         lockTimeoutMs: config?.lockTimeoutMs,
         requireWal: config?.requireWal,
+        authenticity: config?.authenticity,
       })
       for (const warning of bundle.warnings) this.logger.warning(warning)
       this.logger.success(`Pre-upgrade backup written ${bundle.path}`)
