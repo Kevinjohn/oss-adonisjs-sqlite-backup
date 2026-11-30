@@ -1,11 +1,11 @@
 # Catalogue reference
 
-The standalone API described here is present in this source baseline and is not yet released. See
+Release v0.6.0 includes the standalone API and the `/testing` module. See
 [the adoption decision](../DECISIONS.md#standalone-api) for the replaced exports.
 
 ## Source baseline and scope
 
-Full catalogue baseline: [`9718ed633495fea49b81b0d9f3719e7a1cebe8eb`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/commit/9718ed633495fea49b81b0d9f3719e7a1cebe8eb). Inventory covers Ace operations/options, config and provider, the container service, standalone exports, file/database effects, operational documentation and relevant tests.
+Full catalogue baseline: [`ee6a171bb871fe4d837d36464c5934c634b28e75`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/commit/ee6a171bb871fe4d837d36464c5934c634b28e75). Inventory covers Ace operations/options, config and provider, the container service, standalone exports, file/database effects, and operational documentation. The review uses package source and operational documentation. Test links identify supporting scenarios.
 
 ## Roles and boundaries
 
@@ -18,22 +18,23 @@ The package exposes commands and APIs, not a graphical application workflow. `re
 
 ## Availability and evidence
 
-**Operator** marks setup and host commands. **Public API** is this catalogue’s Current equivalent for developer-owned integration through the service or standalone exports. CLI and default service create/source checks require a configured Lucid SQLite file. Service `create({ database })` can instead use a supplied SQLite handle with the configured backup root; `BackupArchive.create()` accepts an explicit source and uses the instance’s directory. List and verify need only the selected backup root; restore preparation also resolves the live path for safety. A nonempty configured directory enables configured operations; list/verify/restore root overrides work while configured backups are disabled. Source-reviewed availability does not establish that any runtime backup or recovery was exercised; linked tests were inspected as evidence locations only.
+**Operator** marks setup and host commands. **Public API** is this catalogue’s Current equivalent for developer-owned integration through the service or standalone exports. CLI and default service create/source checks require a configured Lucid SQLite file. Service `create({ database })` can instead use a supplied SQLite handle with the configured backup root; `BackupArchive.create()` accepts an explicit source and uses the instance’s directory. List and verify need only the selected backup root; restore preparation also resolves the live path for safety. A nonempty configured directory enables configured operations; list/verify/restore root overrides work while configured backups are disabled. Source-reviewed availability does not establish that any runtime backup or recovery was exercised; linked tests identify existing scenarios.
 
 ## Source map
 
-| Capability             | Ace/service entry                                                                                                                          | Implementation and contract                                                           |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| Configure and prepare  | [configure](../configure.ts), [provider](../providers/sqlite_backup_provider.ts)                                                           | [defineConfig](../src/define_config.ts), [directory](../src/directory.ts)             |
-| Create                 | [DbBackup.run](../commands/db_backup.ts), [SqliteBackup.create](../src/sqlite_backup.ts), [BackupArchive.create](../src/backup_archive.ts) | [createBundle](../src/bundles.ts), [checks](../src/checks.ts), [lock](../src/lock.ts) |
-| List                   | [DbBackup.run](../commands/db_backup.ts), [SqliteBackup.list](../src/sqlite_backup.ts), [BackupArchive.list](../src/backup_archive.ts)     | [listBundles](../src/bundles.ts)                                                      |
-| Verify                 | [SqliteBackup.verify](../src/sqlite_backup.ts), [BackupArchive.verify](../src/backup_archive.ts)                                           | [verifyBundle and manifest checks](../src/bundles.ts)                                 |
-| Prepare restore        | [SqliteBackup.prepareRestore](../src/sqlite_backup.ts), [BackupArchive.prepareRestore](../src/backup_archive.ts)                           | [prepareRestore](../src/restore.ts), [path resolution](../src/paths.ts)               |
-| Upgrade                | [DbUpgrade.run](../commands/db_upgrade.ts), [command loader](../commands/main.ts)                                                          | [preMigrationBackupDirectory](../src/upgrade.ts), [createBundle](../src/bundles.ts)   |
-| Operator preconditions | [package index](../index.ts)                                                                                                               | [OperatorDatabase](../src/operator.ts)                                                |
-| Prune                  | [SqliteBackup.prune](../src/sqlite_backup.ts), [BackupArchive.prune](../src/backup_archive.ts)                                             | [pruneBundles](../src/prune.ts)                                                       |
+| Capability             | Ace/service entry                                                                                                                          | Implementation and contract                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| Configure and prepare  | [configure](../configure.ts), [provider](../providers/sqlite_backup_provider.ts)                                                           | [defineConfig](../src/define_config.ts), [directory](../src/directory.ts)                 |
+| Create                 | [DbBackup.run](../commands/db_backup.ts), [SqliteBackup.create](../src/sqlite_backup.ts), [BackupArchive.create](../src/backup_archive.ts) | [createBundle](../src/bundles.ts), [checks](../src/checks.ts), [lock](../src/lock.ts)     |
+| List                   | [DbBackup.run](../commands/db_backup.ts), [SqliteBackup.list](../src/sqlite_backup.ts), [BackupArchive.list](../src/backup_archive.ts)     | [listBundles](../src/bundles.ts)                                                          |
+| Verify                 | [SqliteBackup.verify](../src/sqlite_backup.ts), [BackupArchive.verify](../src/backup_archive.ts)                                           | [verifyBundle and manifest checks](../src/bundles.ts)                                     |
+| Prepare restore        | [SqliteBackup.prepareRestore](../src/sqlite_backup.ts), [BackupArchive.prepareRestore](../src/backup_archive.ts)                           | [prepareRestore](../src/restore.ts), [path resolution](../src/paths.ts)                   |
+| Upgrade                | [DbUpgrade.run](../commands/db_upgrade.ts), [command loader](../commands/main.ts)                                                          | [preMigrationBackupDirectory](../src/upgrade.ts), [createBundle](../src/bundles.ts)       |
+| Operator preconditions | [package index](../index.ts)                                                                                                               | [OperatorDatabase](../src/operator.ts)                                                    |
+| Test service overrides | [fakeSqliteBackup](../src/testing/main.ts), [provider](../providers/sqlite_backup_provider.ts)                                             | [Proxy registry](../src/backup_fakes.ts), [disposable scope](../src/backup_fake_scope.ts) |
+| Prune                  | [SqliteBackup.prune](../src/sqlite_backup.ts), [BackupArchive.prune](../src/backup_archive.ts)                                             | [pruneBundles](../src/prune.ts)                                                           |
 
-Standalone exports are in [the package index](../index.ts). The [README](../README.md) is the user-facing contract for limitations, error codes and the fact that restore is preparation only.
+Standalone exports are in [the package index](../index.ts). The package root and `/types` expose `NativeDatabase`, `DirectoryLock` and `BackupErrorCode` from [the shared types module](../src/types.ts). The [error module](../src/errors.ts) lists the recognised codes used by Ace. The [README](../README.md) is the user-facing contract for limitations, error codes and the fact that restore is preparation only.
 
 ## Create guarantees and recovery
 

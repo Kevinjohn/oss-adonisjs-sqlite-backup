@@ -1,8 +1,8 @@
 # User story catalogue
 
-Operator journeys for configuring the SQLite source and private backup root, creating and inspecting bundles, staging a restore copy, pruning retained data, backing up before migrations, and checking operator preconditions for stopped-server commands.
+Operator journeys for configuring the SQLite source and private backup root, creating and inspecting bundles, staging a restore copy, pruning retained data, backing up before migrations, and checking operator preconditions for stopped-server commands. The catalogue also covers programmatic backups, archive coordination and service overrides for tests.
 
-Source baseline: [`9718ed6`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/commit/9718ed633495fea49b81b0d9f3719e7a1cebe8eb) (source revision).
+Source baseline: [`ee6a171`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/commit/ee6a171bb871fe4d837d36464c5934c634b28e75) (release v0.6.0).
 
 The README and source define available operations. “Operator” describes where the operation runs; it is not evidence of runtime verification.
 
@@ -20,6 +20,7 @@ The README and source define available operations. “Operator” describes wher
 | [US-OP-07 — Run a stopped-server operator command](operator-guards/us-op-07-stopped-server-operator-command.md) | Check operator preconditions with `OperatorDatabase`                                | Host operator        | Operator   |
 | [US-INT-01 — Run backups from a host application](integration/us-int-01-programmatic-backups.md)                | Select a source and consume a verified result                                       | Host developer       | Public API |
 | [US-INT-02 — Coordinate a host operation with archive writers](integration/us-int-02-archive-lock.md)           | Acquire and release an archive lock                                                 | Host developer       | Public API |
+| [US-INT-03 — Override the backup service during a test](integration/us-int-03-fake-backup-service.md)           | Override selected methods on the configured backup service                          | Host developer       | Public API |
 
 ## Catalogue records
 
