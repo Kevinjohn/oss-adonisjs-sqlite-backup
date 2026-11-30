@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.6.1 - 2026-11-30
+## 0.7.0 - 2026-11-30
 
 - Pruning verifies every `READY` bundle under the archive lock before removing older recovery
   points or unfinished directories. Invalid publications, including malformed `READY` markers,
