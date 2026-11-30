@@ -21,9 +21,9 @@ verified file so you switch over only when ready.
 ## Why use it
 
 - **Verified before publication.** Every bundle passes SQLite integrity + foreign-key checks and
-  records its SHA-256 hash and `adonis_schema` migration metadata before `READY` is written.
-- **Safe pre-migration upgrades.** `node ace db:upgrade` creates a verified pre-migration bundle
-  first, then runs pending Lucid migrations (aborting before migrating if backup fails).
+  records its SHA-256 hash and any migration metadata before `READY` is written.
+- **Safe pre-migration upgrades.** `node ace db:upgrade` backs up a file-backed database with
+  tables before running pending Lucid migrations. A backup failure stops the upgrade before migrations.
 - **Prepare-only restore.** `restore-prepare` copies and re-verifies a bundle to a new path and
   refuses to overwrite your live database or its `-wal`/`-shm` sidecars.
 - **Stopped-server operator lock.** `OperatorDatabase` acquires an exclusive SQLite lock for
@@ -43,8 +43,10 @@ pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/downlo
 node ace configure @kevinjohn/adonisjs-sqlite-backup
 ```
 
-Set `BACKUP_DIR` (or `directory` in `config/backup.ts`) to a private local directory **outside**
-your database file's folder, then run:
+Set `directory` in `config/backup.ts` to a private local directory outside your database file's
+folder. The generated config uses `storage/backups`. To configure it through an environment
+variable such as `BACKUP_DIR`, declare that variable in your app's `start/env.ts` and read it into
+`directory` in `config/backup.ts`. You can then run the commands below.
 
 ```sh
 node ace db:backup create
@@ -54,16 +56,22 @@ node ace db:upgrade
 
 ## Commands
 
-| Command                                                            | What it does                                                                        |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
-| `node ace db:backup create`                                        | Online snapshot, `integrity_check` + `foreign_key_check`, SHA-256 manifest, `READY` |
-| `node ace db:backup list [--directory path]`                       | Lists `READY` bundles oldest first                                                  |
-| `node ace db:backup verify [--bundle name]`                        | Re-checks `READY`, size, SHA-256 and SQLite integrity (default: newest)             |
-| `node ace db:backup restore-prepare --target path [--bundle name]` | Stages and verifies a copy at `--target` without touching the live file             |
-| `node ace db:backup prune [--keep n]`                              | Keeps the newest `n` `READY` bundles (default `7`) and clears unfinished runs       |
-| `node ace db:upgrade [--no-schema-generate]`                       | Writes a pre-migration bundle, then runs pending Lucid migrations                   |
+| Command                                                            | What it does                                                                                                     |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `node ace db:backup create`                                        | Online snapshot, `integrity_check` + `foreign_key_check`, SHA-256 manifest, `READY`                              |
+| `node ace db:backup list [--directory path]`                       | Lists `READY` bundles oldest first                                                                               |
+| `node ace db:backup verify [--bundle name]`                        | Re-checks `READY`, size, SHA-256 and SQLite integrity (default: newest)                                          |
+| `node ace db:backup restore-prepare --target path [--bundle name]` | Stages and verifies a copy at `--target` without touching the live file                                          |
+| `node ace db:backup prune [--keep n]`                              | Keeps the newest `READY` bundles according to config `keep` (default `7`) or `--keep` and clears unfinished runs |
+| `node ace db:upgrade [--no-schema-generate]`                       | Runs pending Lucid migrations after the [pre-migration backup check](#upgrading-a-database)                      |
 
-## Quick programmatic example
+## Service and configuration
+
+The configured service looks for migration metadata in the selected Lucid connection's
+`migrations.tableName` (default `adonis_schema`). When that table exists, the manifest records its
+name, migration count and last migration. Set `keep` in `config/backup.ts` to control
+retention when pruning without an explicit override. An omitted or empty `directory` disables
+configured backup operations.
 
 ```ts
 import backup from '@kevinjohn/adonisjs-sqlite-backup/services/main'
@@ -76,21 +84,51 @@ if (backup.config.directory) {
 ```
 
 For apps without a booted AdonisJS container, instantiate `new BackupArchive('storage/backups')`
-from `@kevinjohn/adonisjs-sqlite-backup`. In tests, override methods with
-`using fake = await fakeSqliteBackup(app, { list: () => [] })` from
+from `@kevinjohn/adonisjs-sqlite-backup`. For the standalone `archive.create()` method, use
+`migrationsTable` to override `adonis_schema`. See the [programmatic backup guide](user-stories/integration/us-int-01-programmatic-backups.md).
+
+## Upgrading a database
+
+`db:upgrade` uses Lucid's primary `better-sqlite3` connection and its configured migration table.
+It runs migrations without making a bundle for an in-memory database or a database with no tables.
+Otherwise it writes a verified bundle to the `pre-migration` subdirectory of the configured backup
+directory, or to `<database>.backups` beside the database when no directory is configured. It uses
+the same `lockTimeoutMs` and `requireWal` settings as `db:backup create`.
+
+Prune scans the resolved archive root. A separate `pre-migration` directory stays outside that
+scan. Its bundles can become subject to retention if it resolves to the archive root through a
+symlink or if you later use a pre-migration destination as the archive root.
+
+## Restoring
+
+Run `node ace db:backup restore-prepare --target path [--bundle name]` to stage and verify a copy.
+Keep the target's parent writable only by trusted users. Review the staged copy before switching
+the application to it. See the [restore preparation guide](user-stories/prepare-restore/us-op-04-prepare-restore.md).
+
+## Stopped-server operator commands
+
+Use `new OperatorDatabase(db)` for maintenance work that requires the application server to be
+stopped. See the [operator command guide](user-stories/operator-guards/us-op-07-stopped-server-operator-command.md).
+
+## Testing
+
+Override service methods with `using fake = await fakeSqliteBackup(app, { list: () => [] })` from
 `@kevinjohn/adonisjs-sqlite-backup/testing`.
 
-## Key boundaries
+## Limits
 
 - **Separate local directory, WAL mode.** The backup root must not contain the live database, must
   live on a local filesystem (not NFS, for `.backup.lock`), and should use WAL mode (`requireWal`).
-- **Run out-of-band.** The copy is synchronous; run via Ace or a scheduled worker, not inside an
-  HTTP request.
+- **Run outside HTTP requests.** Bundle creation awaits the native online backup, then performs
+  synchronous filesystem and database integrity checks. Run it via Ace or a scheduled worker.
 - **Verify before pruning.** `prune` counts `READY` markers without re-hashing databases; run
   `db:backup verify` before pruning if you rely on a specific recovery point.
-- **Structured errors.** Import `errors` from `@kevinjohn/adonisjs-sqlite-backup`:
-  `E_BACKUP_LOCKED`, `E_BACKUP_SOURCE`, `E_BACKUP_INVALID`, `E_BACKUP_WRITE`, `E_BACKUP_UNSAFE`,
-  `E_BACKUP_NOT_FOUND`, `E_BACKUP_DISABLED` (all status `500`).
+
+## Errors
+
+Import `errors` from `@kevinjohn/adonisjs-sqlite-backup`. The package codes
+`E_BACKUP_LOCKED`, `E_BACKUP_SOURCE`, `E_BACKUP_INVALID`, `E_BACKUP_WRITE`, `E_BACKUP_UNSAFE`,
+`E_BACKUP_NOT_FOUND` and `E_BACKUP_DISABLED` all use status `500`.
 
 ## Where to go next
 

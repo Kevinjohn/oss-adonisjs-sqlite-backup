@@ -13,7 +13,7 @@ The configured `SqliteBackup` service continues to own Lucid source selection an
 
 ### Updating callers
 
-These changes are in the unreleased source and apply when adopting the next release.
+Use these replacements when upgrading to v0.6.0.
 
 | Previous export                                  | Replacement                                                                                                                 |
 | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
@@ -32,7 +32,7 @@ These changes are in the unreleased source and apply when adopting the next rele
 
 Create `archive` with `new BackupArchive(directory)` and `operator` with
 `new OperatorDatabase(db)`. See [standalone backup and restore](README.md#service-and-configuration)
-and [stopped-server commands](README.md#stopped-server-operator-commands) for usage.
+and [stopped-server commands](user-stories/operator-guards/us-op-07-stopped-server-operator-command.md) for usage.
 
 Configuration mistakes in Lucid source lookup use AdonisJS’s `InvalidArgumentsException`.
 Update code that matched `E_BACKUP_SOURCE` for a missing connection, unsupported client or
