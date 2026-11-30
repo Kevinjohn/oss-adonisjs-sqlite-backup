@@ -1,6 +1,6 @@
 # Capability coverage
 
-All ten stories are existing stories retained at their original paths; no new story was needed. “Existing” denotes a previously documented action, not a runtime test result. Inventory covers Ace commands (`db:backup` and `db:upgrade`), public service and standalone classes, configuration, provider setup, filesystem and database operations, examples, tests and README limitations.
+Ten existing stories retain their original paths. “New” identifies the newly documented service override action. Inventory covers Ace commands (`db:backup` and `db:upgrade`), public service, standalone classes and the testing helper, configuration, provider setup, filesystem and database operations, and README limitations. Test links identify supporting scenarios.
 
 | Story                                                                   | Operation                                                                                                                                  | Access               | Status     | Catalogue | Test scenarios                                    |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------- | ---------- | --------- | ------------------------------------------------- |
@@ -14,8 +14,11 @@ All ten stories are existing stories retained at their original paths; no new st
 | [US-OP-07](operator-guards/us-op-07-stopped-server-operator-command.md) | Host checks confirmation, then takes an EXCLUSIVE lock and attempts pool cleanup after ownership begins                                    | Host operator        | Operator   | Existing  | [operator](../tests/operator.spec.ts)             |
 | [US-INT-01](integration/us-int-01-programmatic-backups.md)              | Use the service or standalone API, own or borrow the source, consume recovery results                                                      | Host developer       | Public API | Existing  | [Adoption](../tests/adoption.spec.ts)             |
 | [US-INT-02](integration/us-int-02-archive-lock.md)                      | Coordinate archive writers and handle lock release failures                                                                                | Host developer       | Public API | Existing  | [Lock](../tests/lock.spec.ts)                     |
+| [US-INT-03](integration/us-int-03-fake-backup-service.md)               | Override selected methods on the configured backup service                                                                                 | Host developer       | Public API | New       |                                                   |
 
 Ace rejects an unknown `operation` argument and a flag used with the wrong operation. Only verify and restore preparation take a bundle name, only restore preparation takes a target, only prune takes a keep count, and only list, verify and restore preparation accept a directory override. [Ace dispatch](../commands/db_backup.ts)
+
+The list, verify, restore preparation and prune stories cover the corresponding standalone archive methods alongside the Ace and configured service entries.
 
 The [package exports](../index.ts) expose the archive, operator and configured backup classes, error classes and types. The [source map](REFERENCE.md) links their consuming operations. The [packed consumer fixture](../bin/packed_consumer_fixture.mjs) exercises package integration, and the [crash suite](../tests/crash.spec.ts) covers interrupted archive operations.
 
