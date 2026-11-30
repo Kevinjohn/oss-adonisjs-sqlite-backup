@@ -12,7 +12,7 @@ stages a checked copy without touching the live file.
 ## Quick start
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.5.0/kevinjohn-adonisjs-sqlite-backup-0.5.0.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.6.0/kevinjohn-adonisjs-sqlite-backup-0.6.0.tgz
 node ace configure @kevinjohn/adonisjs-sqlite-backup
 node ace db:backup create
 node ace db:backup verify
@@ -27,16 +27,15 @@ folder before running `db:backup create`.
 Each release lists its archive's SHA-256.
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.5.0/kevinjohn-adonisjs-sqlite-backup-0.5.0.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.6.0/kevinjohn-adonisjs-sqlite-backup-0.6.0.tgz
 node ace configure @kevinjohn/adonisjs-sqlite-backup
 ```
 
 The Ace `configure` command requires `@adonisjs/assembler` in the host application for its
-codemods. It writes `config/backup.ts` and adds the provider and the package's Ace command loader
-(`db:backup` and `db:upgrade`) to `adonisrc.ts`. A plain rerun preserves an existing config and avoids
-duplicate registrations. Current source builds also register `@adonisjs/lucid/commands` for schema
-generation after `db:upgrade`. When using the v0.5.0 archive above, register the Lucid loader in
-`adonisrc.ts` if it is missing and you use schema generation.
+codemods. It writes `config/backup.ts` and adds the provider, `@adonisjs/lucid/commands` (for
+schema generation after `db:upgrade`), and the package's Ace command loader (`db:backup` and
+`db:upgrade`) to `adonisrc.ts`. A plain rerun preserves an existing config and avoids duplicate
+registrations.
 The live database path comes from the Lucid connection in `config/database.ts`.
 
 ## Service and configuration
@@ -101,9 +100,6 @@ Configured preparation and prune refuse a root containing the configured live SQ
 provide an archive directory that does not contain a live database.
 Create, prune and restore preparation refuse roots writable by group or others with
 `E_BACKUP_UNSAFE`. The manual `db:backup create` command prepares its root before creating a bundle.
-
-The examples below use the standalone classes in the unreleased source. For the published
-0.5.0 API, see the [README at v0.5.0](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/blob/v0.5.0/README.md).
 
 Standalone hosts can select an archive directly with `BackupArchive`. Create accepts exactly one
 of `livePath` or `source: { database }`, a better-sqlite3 handle. Borrowed handles stay open on

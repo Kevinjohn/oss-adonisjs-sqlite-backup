@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-11-30
+
 ### Breaking changes: programmatic callers
 
 The standalone API now uses two classes exported from `@kevinjohn/adonisjs-sqlite-backup`.
