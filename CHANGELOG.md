@@ -75,6 +75,10 @@ that includes the new API.
 
 ### Maintenance
 
+- Add `@kevinjohn/adonisjs-sqlite-backup/testing` with `fakeSqliteBackup(app, overrides)` (and
+  `SqliteBackupFake` / `SqliteBackupOverrides` types) so tests can swap methods on the
+  `sqlite.backup` container service with automatic `using` cleanup across both `services/main` and
+  container lookups.
 - Require successful main CI for the release commit before packaging the GitHub release archive.
 
 ## 0.5.0 - 2026-11-24
