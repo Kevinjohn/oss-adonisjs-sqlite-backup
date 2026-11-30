@@ -1,4 +1,4 @@
-import { rmSync, statSync, unlinkSync } from 'node:fs'
+import { lstatSync, rmSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertDirectory } from './directory.ts'
 import { checkBundleForRetention, listBundleDirectoryNames } from './bundles.ts'
@@ -57,11 +57,14 @@ export function pruneBundles(input: {
     const unfinished: string[] = []
     for (const name of listBundleDirectoryNames(directory)) {
       const path = join(directory, name)
-      if (!statSync(join(path, READY), { throwIfNoEntry: false })) {
+      const marker = lstatSync(join(path, READY), { throwIfNoEntry: false })
+      if (!marker) {
         unfinished.push(name)
         continue
       }
-      const problem = checkBundleForRetention({ name, path })
+      const problem = marker.isFile()
+        ? checkBundleForRetention({ name, path })
+        : 'expected a regular READY file'
       if (problem !== undefined) {
         result.failed.push({ name, reason: `verification failed: ${problem}` })
         continue
@@ -72,7 +75,7 @@ export function pruneBundles(input: {
       const path = join(directory, name)
       try {
         // Unpublish first so a crash mid-removal leaves an unfinished bundle, never a broken READY one.
-        if (statSync(join(path, READY), { throwIfNoEntry: false })) {
+        if (lstatSync(join(path, READY), { throwIfNoEntry: false })) {
           unlinkSync(join(path, READY))
           syncPath(path)
         }

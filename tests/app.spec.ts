@@ -299,7 +299,7 @@ test.group('db:backup inside a booted AdonisJS + Lucid app', (group) => {
     try {
       const prune = await ace.exec('db:backup', ['prune'])
       prune.assertFailed()
-      prune.assertLogMatches(/could not remove/)
+      prune.assertLogMatches(/could not prune/)
       assert.lengthOf(backup.list(), 8)
     } finally {
       chmodSync(oldest, 0o700)
@@ -626,7 +626,7 @@ test('prune reports observed removals and earlier failures when archive sync fai
       command.assertLogMatches(/db:backup prune failed: final archive sync failed/)
       command.assertLogMatches(new RegExp(`Observed removed bundle: ${oldest.name}`))
       command.assertLogMatches(new RegExp(`Observed removed unfinished bundle: ${abandoned}`))
-      command.assertLogMatches(new RegExp(`could not remove ${interrupted}: Error: remove failed`))
+      command.assertLogMatches(new RegExp(`could not prune ${interrupted}: Error: remove failed`))
       command.assertLogMatches(/Archive sync failed. Removal durability is unconfirmed./)
       assert.isFalse(existsSync(oldest.path))
       assert.isTrue(existsSync(newest.path))

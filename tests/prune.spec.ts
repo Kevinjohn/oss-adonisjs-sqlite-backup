@@ -2,7 +2,15 @@ import { prepared } from './helpers.ts'
 import { test } from '@japa/runner'
 // @ts-expect-error better-sqlite3 does not publish declarations
 import Database from 'better-sqlite3'
-import fs, { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import fs, {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
@@ -100,6 +108,26 @@ test.group('pruneBundles', (group) => {
     assert.equal(verifyBundle(directory, retained).name, retained)
   })
 
+  test('preserves a bundle with a broken READY link and keeps a verified recovery point', async ({
+    assert,
+  }) => {
+    const [excess, retained, damaged] = await createMany(3)
+    const marker = join(directory, damaged!, 'READY')
+    unlinkSync(marker)
+    symlinkSync('missing-ready-marker', marker)
+
+    const result = pruneBundles({ directory, keep: 1 })
+
+    assert.deepEqual(result.removed, [excess])
+    assert.deepEqual(result.abandoned, [])
+    assert.deepEqual(result.failed, [
+      { name: damaged, reason: 'verification failed: expected a regular READY file' },
+    ])
+    assert.isTrue(lstatSync(marker).isSymbolicLink())
+    assert.isTrue(existsSync(join(directory, damaged!, 'db.sqlite')))
+    assert.equal(verifyBundle(directory, retained).name, retained)
+  })
+
   test('preserves all bundles and releases the lock on a manifest read error', async ({
     assert,
   }) => {
@@ -165,13 +193,8 @@ test.group('pruneBundles', (group) => {
     const marker = join(directory, name!, 'READY')
     const readError = Object.assign(new Error('READY metadata I/O error'), { code: 'EIO' })
     const originalStat = fs.statSync
-    // Let prune's scan see the published marker, then fail verification's metadata read.
-    let inspected = false
     const stat = mock.method(fs, 'statSync', (...args: Parameters<typeof originalStat>) => {
-      if (args[0] === marker) {
-        if (inspected) throw readError
-        inspected = true
-      }
+      if (args[0] === marker) throw readError
       return originalStat(...args)
     })
     syncBuiltinESMExports()
