@@ -81,6 +81,20 @@ export class BackupDisabledException extends Exception {
   }
 }
 
+/** One or more managed pools failed to complete operator teardown. */
+export class BackupOperatorCleanupException extends Exception {
+  static code = 'E_BACKUP_OPERATOR_CLEANUP' as const
+  static status = 500
+  declare code: typeof BackupOperatorCleanupException.code
+
+  constructor(connection: string, roles: readonly string[], options?: ErrorOptions) {
+    super(`Operator connection ${connection} pool cleanup incomplete: ${roles.join(', ')}`, {
+      cause: options?.cause,
+    })
+  }
+}
+
+export const E_BACKUP_OPERATOR_CLEANUP = BackupOperatorCleanupException
 export const E_BACKUP_LOCKED = BackupLockedException
 export const E_BACKUP_SOURCE = BackupSourceException
 export const E_BACKUP_INVALID = BackupInvalidException
@@ -91,6 +105,7 @@ export const E_BACKUP_DISABLED = BackupDisabledException
 
 export const BACKUP_ERROR_CODES = [
   E_BACKUP_LOCKED.code,
+  E_BACKUP_OPERATOR_CLEANUP.code,
   E_BACKUP_SOURCE.code,
   E_BACKUP_INVALID.code,
   E_BACKUP_WRITE.code,

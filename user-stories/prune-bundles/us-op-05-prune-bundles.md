@@ -23,7 +23,7 @@ As a host operator, I want to retain the newest verified recovery points and rem
 - Ace prune always uses the configured root; `--directory` is not accepted. If root disappears, it is not recreated during prune.
 
 - The standalone method requires `keep`, defaults `lockTimeoutMs` to 0 and uses the archive instance’s directory. The host chooses an archive that excludes the live database. Both API methods return `removed`, `abandoned` and `failed` lists. The configured service also rejects a root containing a resolvable live database. [Archive method](../../src/backup_archive.ts), [retention scan](../../src/prune.ts), [service](../../src/sqlite_backup.ts)
-- If deletion, archive sync or lock release fails after the archive may have changed, the error includes observed progress. Ace reports observed removals, per-item failures and unconfirmed durability where applicable.
+- If deletion, archive sync or lock release fails after the archive may have changed, the error includes observed progress. Ace reports observed removals and per-item failures. An archive sync failure also triggers a warning that removal durability is unconfirmed.
 
 ## User flow
 

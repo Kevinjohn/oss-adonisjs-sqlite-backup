@@ -18,6 +18,7 @@ export interface NativeDatabase {
 /** The stable code for each expected backup failure. */
 export type BackupErrorCode =
   | 'E_BACKUP_LOCKED'
+  | 'E_BACKUP_OPERATOR_CLEANUP'
   | 'E_BACKUP_SOURCE'
   | 'E_BACKUP_INVALID'
   | 'E_BACKUP_WRITE'

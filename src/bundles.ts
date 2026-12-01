@@ -78,12 +78,15 @@ function readPublication<T>(publication: Publication, read: () => T): Publicatio
   try {
     return { state: 'read', value: read() }
   } catch (cause) {
-    if (
-      publication.state === 'published' &&
-      observePublication(publication.bundle).state === 'unpublished'
-    ) {
-      return { state: 'pruned', cause }
+    if (publication.state === 'unpublished') throw cause
+    let current: Publication
+    try {
+      current = observePublication(publication.bundle)
+    } catch {
+      // The diagnostic lookup could not establish that the publication was pruned.
+      throw cause
     }
+    if (current.state === 'unpublished') return { state: 'pruned', cause }
     throw cause
   }
 }
@@ -137,7 +140,11 @@ export function requireSelectedBundle(directory: string, name?: string): Publica
     if (!stat.isDirectory()) {
       throw new E_BACKUP_UNSAFE(`${name} is not a bundle directory`)
     }
-    return observePublication({ name, path })
+    const publication = observePublication({ name, path })
+    if (publication.state === 'unpublished' && !lstatSync(path, { throwIfNoEntry: false })) {
+      throw new E_BACKUP_NOT_FOUND(`bundle ${name} was pruned`)
+    }
+    return publication
   }
   for (const entry of listBundleDirectoryNames(directory).reverse()) {
     const publication = observePublication({ name: entry, path: join(directory, entry) })

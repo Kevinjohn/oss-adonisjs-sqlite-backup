@@ -53,7 +53,7 @@ export function pruneKeepProblem(keep: number): string | undefined {
  * const result = pruneBundles({ directory: 'storage/backups', keep: 7 })
  * ```
  * @throws AggregateError propagated from lock acquisition or release, or created when multiple
- * failures cannot be carried by the original error.
+ * failures are observed and the original failure is an aggregate or cannot carry cleanup diagnostics.
  */
 export function pruneBundles(input: {
   directory: string
@@ -98,20 +98,18 @@ export function pruneBundles(input: {
         archive.mutation = { phase: 'needs_sync' }
         syncPath(path)
       }
-      if (
-        removeBundleEntry(
-          () => {
-            InternalHooks.step?.('prune:unpublished', name)
-            // Recursive removal can change directory contents before reporting failure.
-            archive.mutation = { phase: 'needs_sync' }
-            rmSync(path, { recursive: true, force: true })
-          },
-          name,
-          result
-        )
-      ) {
-        into.push(name)
-      }
+      const removed = removeBundleEntry(
+        () => {
+          InternalHooks.step?.('prune:unpublished', name)
+          // Recursive removal can change directory contents before reporting failure.
+          archive.mutation = { phase: 'needs_sync' }
+          rmSync(path, { recursive: true, force: true })
+        },
+        name,
+        result
+      )
+      if (!removed) return
+      into.push(name)
     }
     for (const name of verified.slice(0, Math.max(0, verified.length - retainedBundleCount)))
       remove(name, result.removed)
@@ -142,6 +140,7 @@ export function pruneBundles(input: {
   if (cleanupErrors.length) {
     if (
       !(error instanceof Error) ||
+      error instanceof AggregateError ||
       !Object.isExtensible(error) ||
       Object.hasOwn(error, 'resourceCleanupErrors')
     ) {

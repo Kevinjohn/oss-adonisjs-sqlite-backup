@@ -23,8 +23,8 @@ const existsIncludingDanglingSymlink = (path: string) =>
  * Stage a verified copy of a bundle at `target`. Never touches the live database and never swaps
  * it in: stopping the app and switching files is host policy. A concurrent prune can remove
  * the publication before it can be read or copied. A completed copy must pass verification.
- * @throws AggregateError when staging and cleanup both fail and the staging error cannot
- * carry the cleanup error.
+ * @throws AggregateError when staging and cleanup both fail and the staging failure is
+ * already an aggregate or cannot carry cleanup diagnostics.
  */
 export function prepareRestore(input: {
   directory: string
@@ -134,6 +134,7 @@ export function prepareRestore(input: {
     } catch (cleanupError) {
       const failure =
         error instanceof Error &&
+        !(error instanceof AggregateError) &&
         Object.isExtensible(error) &&
         !Object.hasOwn(error, 'cleanupError')
           ? error

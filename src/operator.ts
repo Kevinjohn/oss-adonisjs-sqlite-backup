@@ -1,7 +1,7 @@
 import { existsSync, lstatSync } from 'node:fs'
 import { InvalidArgumentsException, RuntimeException } from '@adonisjs/core/exceptions'
 import type { Database } from '@adonisjs/lucid/database'
-import { E_BACKUP_LOCKED, E_BACKUP_SOURCE } from './errors.ts'
+import { E_BACKUP_LOCKED, E_BACKUP_OPERATOR_CLEANUP, E_BACKUP_SOURCE } from './errors.ts'
 import type { NativeDatabase } from './native.ts'
 import { normalizeConfiguredSqliteFilename } from './source.ts'
 
@@ -28,6 +28,7 @@ type Managed = {
 }
 type Manager = {
   connections?: Map<string, { connection?: Managed }>
+  close(name: string, release?: boolean): Promise<void>
   closeAll(): Promise<void>
 }
 
@@ -128,6 +129,7 @@ export class OperatorDatabase {
    * })
    * ```
    * @throws InvalidArgumentsException when databasePath(true) has not completed.
+   * @throws E_BACKUP_OPERATOR_CLEANUP when a managed pool fails to complete teardown silently.
    * @throws AggregateError when operator work and cleanup both fail, or when multiple cleanup steps fail.
    */
   async run<T>(run: (connection: NativeDatabase) => Promise<T>): Promise<T> {
@@ -223,13 +225,17 @@ type PoolTeardown = {
   pool: Pool
   roles: string[]
   state: 'pending' | 'completed' | 'rejected'
+  rejection?: { error: unknown }
 }
 
 /**
  * Lucid emits connection-level errors for both Knex clients. Observe each Knex rejection
  * at its source to associate it with the correct pool, even when either pool omits completion.
  */
-function observeClientDestroy(client: ManagedClient, teardown: PoolTeardown): () => void {
+function observeClientDestroy(
+  client: ManagedClient,
+  recordRejection: (error: unknown) => void
+): () => void {
   // Knex installs its public methods as configurable own properties on the callable instance.
   const descriptor = Object.getOwnPropertyDescriptor(client, 'destroy')!
   const destroy = client.destroy
@@ -239,12 +245,43 @@ function observeClientDestroy(client: ManagedClient, teardown: PoolTeardown): ()
       try {
         await destroy.call(client)
       } catch (error) {
-        if (teardown.state === 'pending') teardown.state = 'rejected'
+        recordRejection(error)
         throw error
       }
     },
   })
   return () => Object.defineProperty(client, 'destroy', descriptor)
+}
+
+/** Keep cleanup observation active until every close started by Lucid has settled. */
+async function closeAllAndWait(manager: Manager, errors: unknown[]): Promise<boolean> {
+  const descriptor = Object.getOwnPropertyDescriptor(manager, 'close')
+  const close = manager.close
+  const started: Promise<void>[] = []
+  const closeFailures: unknown[] = []
+
+  manager.close = (name, release) => {
+    const closing = close.call(manager, name, release)
+    started.push(
+      closing.catch((error) => {
+        closeFailures.push(error)
+        errors.push(error)
+      })
+    )
+    return closing
+  }
+  try {
+    await manager.closeAll()
+  } catch (error) {
+    // closeAll uses Promise.all; its first rejection may already have been recorded by close.
+    if (!closeFailures.some((failure) => Object.is(failure, error))) errors.push(error)
+    return false
+  } finally {
+    await Promise.all(started)
+    if (descriptor) Object.defineProperty(manager, 'close', descriptor)
+    else Reflect.deleteProperty(manager, 'close')
+  }
+  return true
 }
 
 async function closeManagedConnections(
@@ -256,13 +293,21 @@ async function closeManagedConnections(
   const stopObserving: Array<() => void> = []
   const captured: Array<{ name: string; pools: PoolTeardown[] }> = []
   let primaryCleanupObserved = false
+  let closeAllStarted = false
   try {
     for (const [name, entry] of manager.connections ?? []) {
       const connection = entry.connection
       if (!connection) continue
       const pools: PoolTeardown[] = []
       captured.push({ name, pools })
+      // Lucid closes the clients of one connection in sequence and re-emits each rejection.
+      let rejectedPool: PoolTeardown | undefined
       const recordDisconnectError = (error: unknown) => {
+        if (rejectedPool?.rejection && Object.is(rejectedPool.rejection.error, error)) {
+          rejectedPool.rejection = undefined
+          rejectedPool = undefined
+          return
+        }
         errors.push(error)
       }
       connection.on('disconnect:error', recordDisconnectError)
@@ -297,17 +342,28 @@ async function closeManagedConnections(
         teardown.roles.push(role)
         if (!observedClients.has(client)) {
           observedClients.add(client)
-          stopObserving.push(observeClientDestroy(client, teardown))
+          const state = teardown
+          stopObserving.push(
+            observeClientDestroy(client, (error) => {
+              if (state.state === 'pending') state.state = 'rejected'
+              state.rejection = { error }
+              rejectedPool = state
+              errors.push(error)
+              if (pool === owner) primaryCleanupObserved = true
+            })
+          )
         }
       }
     }
-    await manager.closeAll()
+    closeAllStarted = true
+    if (!(await closeAllAndWait(manager, errors))) primaryCleanupObserved = true
     for (const { name, pools } of captured) {
       const pending = pools.filter((item) => item.state === 'pending')
       if (pending.length) {
         errors.push(
-          new RuntimeException(
-            `Operator connection ${name} pool cleanup incomplete: ${pending.flatMap((item) => item.roles).join(', ')}`
+          new E_BACKUP_OPERATOR_CLEANUP(
+            name,
+            pending.flatMap((item) => item.roles)
           )
         )
       }
@@ -318,6 +374,7 @@ async function closeManagedConnections(
   } catch (error) {
     primaryCleanupObserved = true
     errors.push(error)
+    if (!closeAllStarted) await closeAllAndWait(manager, errors)
   } finally {
     for (const stop of stopObserving) stop()
   }

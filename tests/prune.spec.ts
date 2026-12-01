@@ -474,36 +474,41 @@ test.group('pruneBundles', (group) => {
     })
   }
 
-  test('retains the deletion failure before an archive fsync failure', async ({ assert }) => {
-    const [oldest] = await createMany(2)
-    const primary = Object.freeze(new Error('Victor Stone deletion failed'))
-    const syncError = new Error('Victor Stone archive fsync failed')
-    const restoreSync = failDirectorySync(directory, syncError)
-    InternalHooks.step = (step) => {
-      if (step === 'prune:unpublished') throw primary
-    }
-    try {
-      let failure: unknown
-      try {
-        pruneBundles({ directory, keep: 1 })
-      } catch (error) {
-        failure = error
+  for (const [kind, primary] of [
+    ['a frozen', Object.freeze(new Error('Victor Stone deletion failed'))],
+    ['an aggregate', new AggregateError([new Error('Victor Stone deletion failed')])],
+  ] as const) {
+    test(`retains ${kind} deletion failure before an archive fsync failure`, async ({ assert }) => {
+      const [oldest] = await createMany(2)
+      const syncError = new Error('Victor Stone archive fsync failed')
+      const restoreSync = failDirectorySync(directory, syncError)
+      InternalHooks.step = (step) => {
+        if (step === 'prune:unpublished') throw primary
       }
-      assert.instanceOf(failure, AggregateError)
-      assert.deepEqual((failure as AggregateError).errors, [primary, syncError])
-      assert.deepEqual((failure as { pruneProgress: PruneProgress }).pruneProgress, {
-        removed: [],
-        abandoned: [],
-        failed: [],
-        archiveSyncFailed: true,
-      })
-      assert.isFalse(existsSync(join(directory, oldest!, 'READY')))
-    } finally {
-      restoreSync()
-      InternalHooks.step = undefined
-    }
-    acquireLock(directory).release()
-  })
+      try {
+        let failure: unknown
+        try {
+          pruneBundles({ directory, keep: 1 })
+        } catch (error) {
+          failure = error
+        }
+        assert.instanceOf(failure, AggregateError)
+        assert.notStrictEqual(failure, primary)
+        assert.deepEqual((failure as AggregateError).errors, [primary, syncError])
+        assert.deepEqual((failure as { pruneProgress: PruneProgress }).pruneProgress, {
+          removed: [],
+          abandoned: [],
+          failed: [],
+          archiveSyncFailed: true,
+        })
+        assert.isFalse(existsSync(join(directory, oldest!, 'READY')))
+      } finally {
+        restoreSync()
+        InternalHooks.step = undefined
+      }
+      acquireLock(directory).release()
+    })
+  }
 
   test('reports removal failures instead of throwing', async ({ assert }) => {
     const [oldest] = await createMany(2)

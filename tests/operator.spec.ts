@@ -503,7 +503,11 @@ test.group('OperatorDatabase.run', (group) => {
     })
     Object.defineProperty(read, 'destroy', { configurable: true, value: async () => {} })
     try {
-      await assert.rejects(() => confirmedOperator(db).run(async () => 'done'), /replica.*read/)
+      await assert.rejects(
+        () => confirmedOperator(db).run(async () => 'done'),
+        errors.E_BACKUP_OPERATOR_CLEANUP,
+        /replica.*read/
+      )
       assert.isTrue(writeCompleted)
       assert.isTrue(connection.ready)
       assert.equal(connection.listenerCount('disconnect:error'), 0)
@@ -553,6 +557,131 @@ test.group('OperatorDatabase.run', (group) => {
       Object.defineProperty(read, 'destroy', readDescriptor)
       await destroyWrite()
       await destroyRead()
+      await db.manager.closeAll()
+    }
+  })
+
+  test('preserves a Knex rejection and waits for a sibling after a Lucid listener throws', async ({
+    assert,
+  }) => {
+    const live = join(root, 'barbara-gordon.db')
+    openDatabase(live).close()
+    const db = lucid(live)
+    const primary = db.connection().getWriteClient().client.pool as unknown as {
+      destroy(): Promise<unknown>
+    }
+    const primaryConnection = db.manager.get(db.primaryConnectionName)!.connection!
+    const { connection: sibling } = replica(db)
+    const primaryFailure = new Error('Barbara Gordon primary pool failed')
+    const listenerFailure = new Error('Barbara Gordon Lucid listener failed')
+    const siblingFailure = new Error('Barbara Gordon sibling pool failed')
+    const listenerCalled = Promise.withResolvers<void>()
+    const siblingStarted = Promise.withResolvers<void>()
+    const finishSibling = Promise.withResolvers<void>()
+    const directClose = db.manager.close.bind(db.manager)
+    db.manager.close = directClose
+    const destroyPrimary = primary.destroy.bind(primary)
+    primary.destroy = async () => {
+      throw primaryFailure
+    }
+    const throwingListener = () => {
+      listenerCalled.resolve()
+      throw listenerFailure
+    }
+    primaryConnection.on('disconnect:error', throwingListener)
+    const write = sibling.client
+    const read = sibling.readClient
+    const writeDescriptor = Object.getOwnPropertyDescriptor(write, 'destroy')!
+    const readDescriptor = Object.getOwnPropertyDescriptor(read, 'destroy')!
+    const destroyWrite = write.destroy.bind(write)
+    const destroyRead = read.destroy.bind(read)
+    Object.defineProperty(write, 'destroy', {
+      configurable: true,
+      value: async () => {
+        siblingStarted.resolve()
+        await finishSibling.promise
+        await destroyWrite()
+      },
+    })
+    Object.defineProperty(read, 'destroy', {
+      configurable: true,
+      value: async () => {
+        throw siblingFailure
+      },
+    })
+    let handle!: NativeDatabase & { open: boolean }
+    let complete = false
+    const outcome = confirmedOperator(db)
+      .run(async (borrowed) => {
+        handle = borrowed as typeof handle
+      })
+      .then(
+        () => {
+          complete = true
+          return undefined
+        },
+        (error: unknown) => {
+          complete = true
+          return error
+        }
+      )
+    try {
+      await Promise.all([listenerCalled.promise, siblingStarted.promise])
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      assert.isFalse(complete)
+      assert.isTrue(handle.open)
+      const other = openDatabase(live, { timeout: 0 })
+      try {
+        assert.throws(() => other.exec('BEGIN EXCLUSIVE'), /locked/)
+      } finally {
+        other.close()
+      }
+      finishSibling.resolve()
+      const failure = await outcome
+      assert.instanceOf(failure, AggregateError)
+      const failures = (failure as AggregateError).errors
+      assert.lengthOf(failures, 3)
+      assert.strictEqual(failures[0], primaryFailure)
+      assert.strictEqual(failures[1], listenerFailure)
+      assert.strictEqual(failures[2], siblingFailure)
+      assert.isFalse(handle.open)
+      assert.strictEqual(db.manager.close, directClose)
+    } finally {
+      finishSibling.resolve()
+      await outcome
+      primaryConnection.removeListener('disconnect:error', throwingListener)
+      primary.destroy = destroyPrimary
+      Object.defineProperty(write, 'destroy', writeDescriptor)
+      Object.defineProperty(read, 'destroy', readDescriptor)
+      await destroyPrimary()
+      await destroyRead()
+      await db.manager.closeAll()
+    }
+  })
+
+  test('still closes managed connections when a pool observer cannot be installed', async ({
+    assert,
+  }) => {
+    const live = join(root, 'barbara-gordon.db')
+    openDatabase(live).close()
+    const db = lucid(live)
+    const { connection } = replica(db)
+    Object.defineProperty(connection.client, 'destroy', { configurable: false })
+    let handle!: NativeDatabase & { open: boolean }
+    try {
+      await assert.rejects(
+        () =>
+          confirmedOperator(db).run(async (borrowed) => {
+            handle = borrowed as typeof handle
+          }),
+        TypeError,
+        /Cannot redefine property: destroy/
+      )
+      assert.isFalse(handle.open)
+      assert.isFalse(db.manager.isConnected(db.primaryConnectionName))
+      assert.isFalse(db.manager.isConnected('replica'))
+      assert.equal(connection.listenerCount('disconnect:error'), 0)
+    } finally {
       await db.manager.closeAll()
     }
   })
