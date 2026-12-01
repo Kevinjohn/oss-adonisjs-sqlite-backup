@@ -19,12 +19,31 @@ type Client = {
   config: { pool?: { validate?: (handle: Handle) => boolean | Promise<boolean> } }
   acquireConnection(): Promise<Handle>
 }
+type ManagedClient = { client: { pool?: Pool }; destroy(): Promise<void> }
 type Managed = {
   on(event: string, listener: (...args: unknown[]) => void): void
   removeListener(event: string, listener: (...args: unknown[]) => void): void
-  client?: { client?: { pool?: Pool } }
-  readClient?: { client?: { pool?: Pool } }
+  client?: ManagedClient
+  readClient?: ManagedClient
 }
+type Manager = {
+  connections?: Map<string, { connection?: Managed }>
+  closeAll(): Promise<void>
+}
+
+type Checkout = { handle: Handle; client: Client; owner: Pool }
+type OperatorLease =
+  | { phase: 'idle' }
+  | ({ phase: 'handle_acquired' } & Checkout)
+  | ({ phase: 'exclusive_locked' } & Checkout)
+  | ({ phase: 'pool_swapped'; loan: Pool } & Checkout)
+  | { phase: 'restored_to_owner'; handle: Handle; owner: Pool }
+  | { phase: 'closing_all'; handle: Handle; owner: Pool }
+  | { phase: 'settled' }
+
+type Confirmation = { state: 'unconfirmed' } | { state: 'confirmed' }
+type Loan =
+  { state: 'available' } | { state: 'lent' } | { state: 'validation_failed'; error: Error }
 
 /**
  * Access to the primary SQLite connection for a stopped-server operator command.
@@ -44,6 +63,7 @@ type Managed = {
 export class OperatorDatabase {
   static #activeOperators = new WeakSet<Database>()
   #database: Database
+  #confirmation: Confirmation = { state: 'unconfirmed' }
 
   constructor(database: Database) {
     this.#database = database
@@ -62,7 +82,8 @@ export class OperatorDatabase {
    * ```
    */
   databasePath(confirmServerStopped: boolean): string {
-    if (!confirmServerStopped)
+    this.#confirmation = { state: 'unconfirmed' }
+    if (confirmServerStopped !== true)
       throw new InvalidArgumentsException('Refusing without --confirm-server-stopped')
     const config = this.#database.getRawConnection(this.#database.primaryConnectionName)?.config
     if (config?.client !== 'better-sqlite3' || config.pool?.max !== 1) {
@@ -84,13 +105,14 @@ export class OperatorDatabase {
     ) {
       throw new E_BACKUP_SOURCE('Operator commands require an existing on-disk database')
     }
+    this.#confirmation = { state: 'confirmed' }
     return path
   }
 
   /**
-   * Run on the primary connection's pinned native handle, then attempt to close all managed Lucid
-   * connections. The callback must finish its transactions and leave the borrowed handle open.
-   * Call `databasePath(confirmServerStopped)` before opening a connection.
+   * Run on the primary connection's pinned native handle. Once the SQLite lock is acquired,
+   * teardown attempts to close all managed Lucid connections. The callback must finish its
+   * transactions and leave the handle open. Call `databasePath(confirmServerStopped)` first.
    * Concurrent calls on the same Database are refused before cleanup ownership is taken.
    * Only SQLITE_BUSY during exclusive-lock acquisition receives stopped-server advice; other
    * failures retain their meaning. An isolated work or cleanup failure is thrown unchanged. When
@@ -105,9 +127,14 @@ export class OperatorDatabase {
    *   return archive.create({ source: { database } })
    * })
    * ```
+   * @throws InvalidArgumentsException when databasePath(true) has not completed.
    * @throws AggregateError when operator work and cleanup both fail, or when multiple cleanup steps fail.
    */
   async run<T>(run: (connection: NativeDatabase) => Promise<T>): Promise<T> {
+    if (this.#confirmation.state !== 'confirmed')
+      throw new InvalidArgumentsException(
+        'Call databasePath(true) to confirm the server is stopped'
+      )
     if (OperatorDatabase.#activeOperators.has(this.#database))
       throw new RuntimeException('An operator command is already using this database')
     OperatorDatabase.#activeOperators.add(this.#database)
@@ -116,6 +143,188 @@ export class OperatorDatabase {
     } finally {
       OperatorDatabase.#activeOperators.delete(this.#database)
     }
+  }
+}
+
+function acquireExclusiveLock(handle: Handle): void {
+  handle.pragma('busy_timeout = 0')
+  handle.pragma('locking_mode = EXCLUSIVE')
+  try {
+    handle.exec('BEGIN EXCLUSIVE; COMMIT')
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /^SQLITE_BUSY(?:_|$)/.test((error as Error & { code?: string }).code ?? '')
+    ) {
+      throw new E_BACKUP_LOCKED('Another process holds this database; stop the server and retry', {
+        cause: error,
+      })
+    }
+    throw error
+  }
+}
+
+function createLoanPool({ handle, client, owner }: Checkout): Pool {
+  let loan: Loan = { state: 'available' }
+  const validate = client.config.pool?.validate
+  return new owner.constructor({
+    min: 1,
+    max: 1,
+    acquireTimeoutMillis: owner.acquireTimeoutMillis,
+    propagateCreateError: true,
+    create: async () => {
+      switch (loan.state) {
+        case 'validation_failed':
+          throw loan.error
+        case 'lent':
+          throw new RuntimeException('Operator database handle is no longer available')
+        case 'available':
+          loan = { state: 'lent' }
+          return handle
+      }
+    },
+    destroy: async () => {},
+    validate: async (candidate: Handle) => {
+      if (candidate !== handle || !candidate.open || candidate.__knex__disposed) return false
+      if (!validate) return true
+      try {
+        return await validate(candidate)
+      } catch (error) {
+        loan = {
+          state: 'validation_failed',
+          error: new RuntimeException('Operator database handle is no longer available', {
+            cause: error,
+          }),
+        }
+        return false
+      }
+    },
+  })
+}
+
+function releaseCheckout(owner: Pool, handle: Handle, errors: unknown[]): void {
+  try {
+    if (!owner.release(handle))
+      errors.push(new RuntimeException('Operator database owner refused the handle release'))
+  } catch (error) {
+    errors.push(error)
+  }
+}
+
+function closeCheckout(handle: Handle, errors: unknown[]): void {
+  try {
+    handle.close()
+  } catch (error) {
+    errors.push(error)
+  }
+}
+
+type PoolTeardown = {
+  pool: Pool
+  roles: string[]
+  state: 'pending' | 'completed' | 'rejected'
+}
+
+/**
+ * Lucid emits connection-level errors for both Knex clients. Observe each Knex rejection
+ * at its source to associate it with the correct pool, even when either pool omits completion.
+ */
+function observeClientDestroy(client: ManagedClient, teardown: PoolTeardown): () => void {
+  // Knex installs its public methods as configurable own properties on the callable instance.
+  const descriptor = Object.getOwnPropertyDescriptor(client, 'destroy')!
+  const destroy = client.destroy
+  Object.defineProperty(client, 'destroy', {
+    configurable: true,
+    value: async () => {
+      try {
+        await destroy.call(client)
+      } catch (error) {
+        if (teardown.state === 'pending') teardown.state = 'rejected'
+        throw error
+      }
+    },
+  })
+  return () => Object.defineProperty(client, 'destroy', descriptor)
+}
+
+async function closeManagedConnections(
+  db: Database,
+  { handle, owner }: Extract<OperatorLease, { phase: 'closing_all' }>,
+  errors: unknown[]
+): Promise<void> {
+  const manager = db.manager as unknown as Manager
+  const stopObserving: Array<() => void> = []
+  const captured: Array<{ name: string; pools: PoolTeardown[] }> = []
+  let primaryCleanupObserved = false
+  try {
+    for (const [name, entry] of manager.connections ?? []) {
+      const connection = entry.connection
+      if (!connection) continue
+      const pools: PoolTeardown[] = []
+      captured.push({ name, pools })
+      const recordDisconnectError = (error: unknown) => {
+        errors.push(error)
+      }
+      connection.on('disconnect:error', recordDisconnectError)
+      stopObserving.push(() => connection.removeListener('disconnect:error', recordDisconnectError))
+      const observedClients = new Set<ManagedClient>()
+      for (const [role, client] of [
+        ['write', connection.client],
+        ['read', connection.readClient],
+      ] as const) {
+        const pool = client?.client.pool
+        if (!pool) continue
+        let teardown = pools.find((item) => item.pool === pool)
+        if (!teardown) {
+          const state: PoolTeardown = { pool, roles: [], state: 'pending' }
+          teardown = state
+          pools.push(state)
+          const recordPoolDestroyFailure = (_id: unknown, _resource: unknown, error: unknown) => {
+            errors.push(error)
+            if (pool === owner) primaryCleanupObserved = true
+          }
+          const recordPoolDestroyed = () => {
+            state.state = 'completed'
+            // Lucid clears connection listeners when each pool completes.
+            connection.removeListener('disconnect:error', recordDisconnectError)
+            connection.on('disconnect:error', recordDisconnectError)
+          }
+          pool.on('destroyFail', recordPoolDestroyFailure)
+          pool.on('poolDestroySuccess', recordPoolDestroyed)
+          stopObserving.push(() => pool.removeListener('destroyFail', recordPoolDestroyFailure))
+          stopObserving.push(() => pool.removeListener('poolDestroySuccess', recordPoolDestroyed))
+        }
+        teardown.roles.push(role)
+        if (!observedClients.has(client)) {
+          observedClients.add(client)
+          stopObserving.push(observeClientDestroy(client, teardown))
+        }
+      }
+    }
+    await manager.closeAll()
+    for (const { name, pools } of captured) {
+      const pending = pools.filter((item) => item.state === 'pending')
+      if (pending.length) {
+        errors.push(
+          new RuntimeException(
+            `Operator connection ${name} pool cleanup incomplete: ${pending.flatMap((item) => item.roles).join(', ')}`
+          )
+        )
+      }
+      if (pools.some((item) => item.pool === owner && item.state !== 'completed')) {
+        primaryCleanupObserved = true
+      }
+    }
+  } catch (error) {
+    primaryCleanupObserved = true
+    errors.push(error)
+  } finally {
+    for (const stop of stopObserving) stop()
+  }
+  if (handle.open) {
+    if (!primaryCleanupObserved)
+      errors.push(new RuntimeException('Operator database handle remained open after pool cleanup'))
+    closeCheckout(handle, errors)
   }
 }
 
@@ -128,177 +337,45 @@ async function runOperatorDatabase<T>(
 ): Promise<T> {
   const errors: unknown[] = []
   let result!: T
-  let handle: Handle | undefined
-  let client: Client | undefined
-  let owner: Pool | undefined
-  let loan: Pool | undefined
-  const listeners: Array<() => void> = []
-  const manager = db.manager as unknown as {
-    connections?: Map<string, { connection?: Managed }>
-    closeAll(): Promise<void>
-  }
+  let lease: OperatorLease = { phase: 'idle' }
   try {
-    client = db.connection().getWriteClient().client as unknown as Client
-    owner = client.pool
+    const client = db.connection().getWriteClient().client as unknown as Client
+    const owner = client.pool
     if (!owner) throw new RuntimeException('Operator command requires an initialized SQLite pool')
-    handle = await client.acquireConnection()
-    handle.pragma('busy_timeout = 0')
-    handle.pragma('locking_mode = EXCLUSIVE')
-    try {
-      handle.exec('BEGIN EXCLUSIVE; COMMIT')
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        /^SQLITE_BUSY(?:_|$)/.test((error as Error & { code?: string }).code ?? '')
-      ) {
-        throw new E_BACKUP_LOCKED(
-          'Another process holds this database; stop the server and retry',
-          {
-            cause: error,
-          }
-        )
-      }
-      throw error
-    }
-
-    const pinned = handle
-    let created = false
-    let validationFailure: Error | undefined
-    const validate = client.config.pool?.validate
-    loan = new owner.constructor({
-      min: 1,
-      max: 1,
-      acquireTimeoutMillis: owner.acquireTimeoutMillis,
-      propagateCreateError: true,
-      create: async () => {
-        if (created)
-          throw (
-            validationFailure ??
-            new RuntimeException('Operator database handle is no longer available')
-          )
-        created = true
-        return pinned
-      },
-      destroy: async () => {},
-      validate: async (candidate: Handle) => {
-        if (candidate !== pinned || !candidate.open || candidate.__knex__disposed) return false
-        if (!validate) return true
-        try {
-          return await validate(candidate)
-        } catch (error) {
-          validationFailure = new RuntimeException(
-            'Operator database handle is no longer available',
-            {
-              cause: error,
-            }
-          )
-          return false
-        }
-      },
-    })
+    const handle = await client.acquireConnection()
+    lease = { phase: 'handle_acquired', handle, client, owner }
+    acquireExclusiveLock(handle)
+    lease = { ...lease, phase: 'exclusive_locked' }
+    const loan = createLoanPool(lease)
     client.pool = loan
-    result = await run(pinned)
+    lease = { ...lease, phase: 'pool_swapped', loan }
+    result = await run(handle)
   } catch (error) {
     errors.push(error)
   }
 
-  if (loan && client && owner) {
+  if (lease.phase === 'pool_swapped') {
     try {
-      await loan.destroy()
+      await lease.loan.destroy()
     } catch (error) {
       errors.push(error)
     }
-    client.pool = owner
+    lease.client.pool = lease.owner
+    lease = { phase: 'restored_to_owner', handle: lease.handle, owner: lease.owner }
   }
-  if (handle && owner) {
-    try {
-      if (!owner.release(handle))
-        errors.push(new RuntimeException('Operator database owner refused the handle release'))
-    } catch (error) {
-      errors.push(error)
-    }
+  if (lease.phase === 'exclusive_locked' || lease.phase === 'restored_to_owner') {
+    releaseCheckout(lease.owner, lease.handle, errors)
+    lease = { phase: 'closing_all', handle: lease.handle, owner: lease.owner }
+    await closeManagedConnections(db, lease, errors)
+    lease = { phase: 'settled' }
   }
-
-  let primaryCleanupObserved = false
-  const captured: Array<{
-    name: string
-    pools: Array<{ pool: Pool; roles: string[]; completed: boolean }>
-    disconnectCount: number
-  }> = []
-  for (const [name, entry] of manager.connections ?? []) {
-    const connection = entry.connection
-    if (!connection) continue
-    const record = {
-      name,
-      pools: [] as Array<{ pool: Pool; roles: string[]; completed: boolean }>,
-      disconnectCount: 0,
-    }
-    captured.push(record)
-    const recordDisconnectError = (error: unknown) => {
-      errors.push(error)
-      record.disconnectCount++
-      if (name === db.primaryConnectionName) primaryCleanupObserved = true
-    }
-    connection.on('disconnect:error', recordDisconnectError)
-    listeners.push(() => connection.removeListener('disconnect:error', recordDisconnectError))
-    for (const [role, pool] of [
-      ['write', connection.client?.client?.pool],
-      ['read', connection.readClient?.client?.pool],
-    ] as const) {
-      if (!pool) continue
-      const existing = record.pools.find((item) => item.pool === pool)
-      if (existing) {
-        existing.roles.push(role)
-        continue
-      }
-      const state = { pool, roles: [role], completed: false }
-      record.pools.push(state)
-      const recordPoolDestroyFailure = (_id: unknown, _resource: unknown, error: unknown) => {
-        errors.push(error)
-        if (name === db.primaryConnectionName && pool === owner) primaryCleanupObserved = true
-      }
-      const recordPoolDestroyed = () => {
-        state.completed = true
-        connection.removeListener('disconnect:error', recordDisconnectError)
-        connection.on('disconnect:error', recordDisconnectError)
-      }
-      pool.on('destroyFail', recordPoolDestroyFailure)
-      pool.on('poolDestroySuccess', recordPoolDestroyed)
-      listeners.push(() => pool.removeListener('destroyFail', recordPoolDestroyFailure))
-      listeners.push(() => pool.removeListener('poolDestroySuccess', recordPoolDestroyed))
-    }
-  }
-  let managerFailed = false
-  try {
-    await manager.closeAll()
-  } catch (error) {
-    managerFailed = true
-    primaryCleanupObserved = true
-    errors.push(error)
-  } finally {
-    for (const remove of listeners) remove()
-  }
-  if (!managerFailed) {
-    for (const record of captured) {
-      const pending = record.pools.filter((item) => !item.completed)
-      if (pending.length > record.disconnectCount) {
-        errors.push(
-          new RuntimeException(
-            `Operator connection ${record.name} pool cleanup incomplete: ${pending.flatMap((item) => item.roles).join(', ')}`
-          )
-        )
-        if (record.name === db.primaryConnectionName) primaryCleanupObserved = true
-      }
-    }
-  }
-  if (handle?.open) {
-    if (!primaryCleanupObserved)
-      errors.push(new RuntimeException('Operator database handle remained open after pool cleanup'))
-    try {
-      handle.close()
-    } catch (error) {
-      errors.push(error)
-    }
+  if (lease.phase === 'handle_acquired') {
+    // A failed lock attempt may leave altered pragmas or an open transaction on this checkout.
+    // Retire that handle while leaving the owning and unrelated pools available.
+    lease.handle.__knex__disposed = true
+    closeCheckout(lease.handle, errors)
+    releaseCheckout(lease.owner, lease.handle, errors)
+    lease = { phase: 'settled' }
   }
   if (errors.length > 1) throw new AggregateError(errors, 'Operator database cleanup failed')
   if (errors.length === 1) throw errors[0]

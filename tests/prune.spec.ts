@@ -370,7 +370,9 @@ test.group('pruneBundles', (group) => {
     mkdirSync(join(directory, abandoned))
     mkdirSync(join(directory, interrupted))
     InternalHooks.step = (step, name) => {
-      if (step === 'prune:unpublished' && name === interrupted) throw new Error('remove failed')
+      if (step === 'prune:unpublished' && name === interrupted) {
+        throw Object.assign(new Error('remove failed'), { code: 'EACCES' })
+      }
     }
     const frozenRollbackError = Object.freeze(new Error('lock rollback failed'))
     try {
@@ -416,6 +418,91 @@ test.group('pruneBundles', (group) => {
     const names = await createMany(2)
     const service = new SqliteBackup(defineConfig({ directory }), undefined)
     assert.deepEqual(service.prune({ keep: 1 }).removed, names.slice(0, 1))
+  })
+
+  for (const code of ['EACCES', 'EIO']) {
+    test(`syncs a publication removed before recursive removal reports ${code}`, async ({
+      assert,
+    }) => {
+      const [oldest, next, retained] = await createMany(3)
+      const oldestPath = join(directory, oldest!)
+      const marker = join(oldestPath, 'READY')
+      const removalError = Object.assign(new Error('Victor Stone removal failed'), { code })
+      const syncs: string[] = []
+      const originalRm = fs.rmSync
+      const rm = mock.method(fs, 'rmSync', (...args: Parameters<typeof originalRm>) => {
+        if (args[0] === oldestPath) throw removalError
+        originalRm(...args)
+      })
+      syncBuiltinESMExports()
+      InternalHooks.durability = (event, path) => {
+        if (event === 'sync') syncs.push(path)
+      }
+      try {
+        if (code === 'EACCES') {
+          const result = pruneBundles({ directory, keep: 2 })
+          assert.deepEqual(result.removed, [])
+          assert.deepEqual(result.failed, [
+            { name: oldest, reason: 'Error: Victor Stone removal failed' },
+          ])
+        } else {
+          let failure: unknown
+          try {
+            pruneBundles({ directory, keep: 1 })
+          } catch (error) {
+            failure = error
+          }
+          assert.strictEqual(failure, removalError)
+          assert.deepEqual((failure as { pruneProgress: PruneProgress }).pruneProgress, {
+            removed: [],
+            abandoned: [],
+            failed: [],
+            archiveSyncFailed: false,
+          })
+        }
+        assert.deepEqual(syncs, [oldestPath, directory])
+        assert.isFalse(existsSync(marker))
+        assert.isTrue(existsSync(oldestPath))
+        assert.equal(verifyBundle(directory, next).name, next)
+        assert.equal(verifyBundle(directory, retained).name, retained)
+        acquireLock(directory).release()
+      } finally {
+        InternalHooks.durability = undefined
+        rm.mock.restore()
+        syncBuiltinESMExports()
+      }
+    })
+  }
+
+  test('retains the deletion failure before an archive fsync failure', async ({ assert }) => {
+    const [oldest] = await createMany(2)
+    const primary = Object.freeze(new Error('Victor Stone deletion failed'))
+    const syncError = new Error('Victor Stone archive fsync failed')
+    const restoreSync = failDirectorySync(directory, syncError)
+    InternalHooks.step = (step) => {
+      if (step === 'prune:unpublished') throw primary
+    }
+    try {
+      let failure: unknown
+      try {
+        pruneBundles({ directory, keep: 1 })
+      } catch (error) {
+        failure = error
+      }
+      assert.instanceOf(failure, AggregateError)
+      assert.deepEqual((failure as AggregateError).errors, [primary, syncError])
+      assert.deepEqual((failure as { pruneProgress: PruneProgress }).pruneProgress, {
+        removed: [],
+        abandoned: [],
+        failed: [],
+        archiveSyncFailed: true,
+      })
+      assert.isFalse(existsSync(join(directory, oldest!, 'READY')))
+    } finally {
+      restoreSync()
+      InternalHooks.step = undefined
+    }
+    acquireLock(directory).release()
   })
 
   test('reports removal failures instead of throwing', async ({ assert }) => {

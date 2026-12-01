@@ -54,7 +54,7 @@ export default class DbBackup extends BaseCommand {
   }
 
   /**
-   * @throws AggregateError propagated by the create or prune operation.
+   * @throws AggregateError propagated by create, prune or restore preparation.
    */
   async run() {
     const backup = await this.app.container.make('sqlite.backup')

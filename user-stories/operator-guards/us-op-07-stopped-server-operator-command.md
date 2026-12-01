@@ -19,8 +19,8 @@ As a host operator, I want to check the operator preconditions of a custom Ace c
 
 - `operator.databasePath(confirmServerStopped)` checks confirmation before reading connection configuration. Call it before opening a connection. It returns the existing database file path for a primary `better-sqlite3` connection with `pool.max: 1`. An absent or unsuitable configuration raises `InvalidArgumentsException`, and an in-memory, missing or non-regular file raises `E_BACKUP_SOURCE`.
 - The host operator stops the server and confirms it through `confirmServerStopped`. `operator.run()` sets `busy_timeout = 0` and `locking_mode = EXCLUSIVE` on the primary handle and takes the lock with `BEGIN EXCLUSIVE; COMMIT`. Only `SQLITE_BUSY` lock contention becomes `errors.E_BACKUP_LOCKED` with stopped-server advice and the native error as its cause. Other setup errors retain their meaning. The original native lease remains checked out throughout `run`, including when the owning pool reaps idle connections or its connection lifetime expires. Ordinary Lucid queries and transactions on the primary connection borrow that handle in sequence. The callback finishes its transactions and leaves the handle open. An overlapping call on the same `Database` throws `RuntimeException` before taking cleanup ownership.
-- The host calls `operator.run(work)` only after a successful `databasePath(confirmServerStopped)` preflight. `run` owns the native handle and cleanup during callback execution.
-- `db.manager.closeAll()` is attempted after success and after every failure after ownership begins; overlapping calls are refused earlier. Refused owner release and Lucid or Tarn cleanup events are reported even when their cleanup promises resolve. A cleanup failure is reported alone when work succeeded, otherwise in an `AggregateError` carrying the first failure and cleanup failures in order.
+- `operator.run(work)` requires a successful `databasePath(true)` on the same operator instance. Otherwise it throws `InvalidArgumentsException` before opening a connection.
+- After the exclusive lock is acquired, `run` attempts `db.manager.closeAll()` on success or failure. A setup failure before the lock is acquired leaves all pools available and retires only the checked-out native handle, if any. Refused owner release, Lucid and Tarn cleanup errors, and individual pools that fail to complete teardown are reported. A cleanup failure is reported alone when work succeeded, otherwise in an `AggregateError` carrying the first failure and cleanup failures in order.
 
 - The host receives the callback’s resolved value after successful cleanup. For a custom command that creates a backup using the pinned native handle, follow the [borrowed-source integration story](../integration/us-int-01-programmatic-backups.md) and finish any transaction first. Bundles created with the borrowed handle still use manifest format 1. [Operator implementation](../../src/operator.ts)
 
@@ -37,7 +37,6 @@ flowchart TD
     D -->|No| E["See contention advice or the original setup error; resolve the cause"]
     D -->|Yes| F["Command work runs on the locked handle"]
     F --> G["Pool close attempted; command reports its result or error"]
-    E --> G
 ```
 
 ## Code flow
@@ -50,10 +49,12 @@ flowchart TD
     B --> V{"Confirmation, primary pool and on-disk file valid?"}
     V -->|No| X["Throw before any connection is opened"]
     V -->|Yes| C["Host receives path and calls operator.run(work)"]
-    C --> C1{"Already active for this Database?"}
+    C --> C0{"Confirmation completed on this instance?"}
+    C0 -->|No| X
+    C0 -->|Yes| C1{"Already active for this Database?"}
     C1 -->|Yes| X1["Throw without taking cleanup ownership"]
     C1 -->|No| D["Mark active; check out the original native handle"]
-    D -->|Throws| I
+    D -->|Throws| J
     D --> S["busy_timeout 0; locking_mode EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT"]
     S -->|PRAGMA fails| P["Record that error as the lock failure"]
     S -->|BEGIN fails with SQLITE_BUSY or variant| Q["Record contention advice"]
@@ -61,13 +62,14 @@ flowchart TD
     S -->|Succeeds| P1["Install one-handle loan pool"]
     P1 -->|Failure| I
     P1 -->|Success| H["Run callback with serialised Lucid loans of the pinned handle"]
-    P --> I
-    Q --> I
-    R --> I
+    P --> U["Retire and return the checked-out handle to its owner"]
+    Q --> U
+    R --> U
+    U --> J
     H --> I
     I["Destroy loan pool if created; restore owner pool; release original lease if held"]
     I --> I1["Capture pool and connection cleanup events; attempt manager.closeAll"]
-    I1 --> I2["Record incomplete cleanup; attempt native close if still open"]
+    I1 --> I2["Check completion per pool; close native handle if still open"]
     I2 --> J{"How many failures?"}
     J -->|More than one| K["Throw AggregateError in observation order"]
     J -->|One| L["Throw it"]

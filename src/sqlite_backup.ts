@@ -155,6 +155,7 @@ export class SqliteBackup {
    * ```ts
    * const staged = backup.prepareRestore({ target: 'storage/recovered.sqlite' })
    * ```
+   * @throws AggregateError propagated from restore preparation.
    */
   prepareRestore(input: { target: string; name?: string; directory?: string }) {
     return prepareRestore({

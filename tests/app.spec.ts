@@ -666,7 +666,9 @@ test('prune reports observed removals and earlier failures when archive sync fai
     mkdirSync(join(directory, abandoned))
     mkdirSync(join(directory, interrupted))
     InternalHooks.step = (step, name) => {
-      if (step === 'prune:unpublished' && name === interrupted) throw new Error('remove failed')
+      if (step === 'prune:unpublished' && name === interrupted) {
+        throw Object.assign(new Error('remove failed'), { code: 'EACCES' })
+      }
     }
     const restoreSync = failDirectorySync(directory, new Error('final archive sync failed'))
     try {

@@ -18,12 +18,12 @@ As a host operator, I want to retain the newest verified recovery points and rem
 - Prune classifies every matching directory under the archive lock before removing anything. A directory with no READY marker is unfinished. A malformed READY marker, including a dangling symlink, marks an invalid publication.
 - A regular READY marker leads to [format-1 bundle verification](../verify-bundle/us-op-03-verify-bundle.md). With [Archive authentication](../REFERENCE.md#archive-authentication) enabled, verification includes the manifest signature. Recognized content and signature failures, including missing or invalid signatures, go into `failed`. Prune leaves those publications in place and excludes them from `keep`. An unrecognized operational error, such as an underlying manifest or signature filesystem error or SQLite I/O failure, aborts before any removal, including unfinished directories.
 - Prune keeps the newest `keep` verified bundles and attempts to remove every older verified bundle and every matching unfinished directory in the scan. One run can remove more than `keep` entries.
-- For a READY bundle it removes READY first, syncs the bundle directory, then removes the directory. With trusted archive parents and cooperating writers, interruption after unpublication leaves an unfinished bundle; a failed unlink or sync is reported as a per-item failure.
+- For a READY bundle it removes READY first, syncs the bundle directory, then removes the directory. Interruption after unpublication leaves an unfinished bundle. A local permission failure during unlink or removal goes into `failed`. A bundle sync failure or unexpected removal error stops further deletion. Prune syncs the archive before releasing the lock whenever unpublication succeeded or recursive removal started.
 - It touches only directories matching the bundle naming pattern. Ace warns about invalid publications and removal failures and exits nonzero when either occurs.
 - Ace prune always uses the configured root; `--directory` is not accepted. If root disappears, it is not recreated during prune.
 
 - The standalone method requires `keep`, defaults `lockTimeoutMs` to 0 and uses the archive instance’s directory. The host chooses an archive that excludes the live database. Both API methods return `removed`, `abandoned` and `failed` lists. The configured service also rejects a root containing a resolvable live database. [Archive method](../../src/backup_archive.ts), [retention scan](../../src/prune.ts), [service](../../src/sqlite_backup.ts)
-- If archive sync or lock release fails after removals, the error includes observed progress; Ace reports observed removals, per-item failures and unconfirmed durability where applicable.
+- If deletion, archive sync or lock release fails after the archive may have changed, the error includes observed progress. Ace reports observed removals, per-item failures and unconfirmed durability where applicable.
 
 ## User flow
 
@@ -35,9 +35,10 @@ flowchart TD
     C -->|Yes| V["Classify candidates and check published bundles under the configured verification policy"]
     V -->|Unexpected operational failure| X1["Report error and leave all directories in place"]
     V -->|Scan complete| K["Keep invalid publications in place and reserve slots for the newest verified bundles"]
-    K --> E["Attempt each older verified removal, then each unfinished removal; record failures and continue"]
-    E --> S{"Archive sync and lock release succeed?"}
-    S -->|No| X["Report finalisation error and observed progress; exit nonzero"]
+    K --> E["Attempt older verified removals, then unfinished removals"]
+    E -->|Unexpected deletion error| X["Report error and observed progress; exit nonzero"]
+    E -->|Completed; local permission failures recorded| S{"Archive sync and lock release succeed?"}
+    S -->|No| X
     S -->|Yes| F{"Any invalid bundle or removal failure?"}
     F -->|Yes| G["Warn for each bundle and exit nonzero"]
     F -->|No| H["Report removed and abandoned counts"]
@@ -78,9 +79,10 @@ flowchart TD
     G2 --> H
     H -->|Success| HR["Push name into the supplied result list"]
     HR --> G
-    H -->|Failure| Y["Record in failed and continue"]
+    H -->|Permission failure during unlink or removal| Y["Record in failed and continue"]
+    H -->|Unexpected deletion or bundle sync error| S["Sync archive if unpublished or recursive removal started"]
     Y --> G
-    G -->|Both loops complete| S["Sync archive if any removals"]
+    G -->|Both loops complete| S
     S --> I["Attempt lock release"]
     I -->|Fatal error| X["Throw with progress or cleanup diagnostics where applicable"]
     I -->|No fatal error| J["Return PruneResult"]
