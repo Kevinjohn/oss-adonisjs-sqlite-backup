@@ -54,6 +54,8 @@ export class BackupArchive {
 
   /**
    * Copy a file-backed source or a borrowed native handle and publish a verified bundle.
+   * If creation and source cleanup succeed, a lock release failure rejects the call and leaves
+   * the bundle available for verification.
    *
    * @example
    * ```ts
@@ -113,6 +115,8 @@ export class BackupArchive {
    * Invalid READY bundles stay in place and are reported in `failed`. Unexpected verification
    * errors stop pruning before any bundles are removed.
    * The caller must choose an archive that does not contain a live database.
+   * A holder on the same event loop makes prune fail immediately with `E_BACKUP_LOCKED`.
+   * The timeout applies to other holders.
    *
    * @example
    * ```ts
@@ -127,6 +131,8 @@ export class BackupArchive {
   /**
    * Acquire the archive lock. The caller must provide an existing private local directory and
    * keep the returned lock referenced until release.
+   * A holder on the same event loop causes an immediate `E_BACKUP_LOCKED` error, even with
+   * a positive timeout.
    *
    * @example
    * ```ts

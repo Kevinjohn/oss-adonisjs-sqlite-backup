@@ -253,12 +253,27 @@ export function verifyBundle(
   }
 }
 
+type BundleCreation =
+  | { phase: 'unowned' }
+  | { phase: 'owned'; path: string }
+  | { phase: 'published'; result: CreateResult }
+  | { phase: 'failed'; path?: string; error: unknown }
+
+function removeFailedBundle(bundlePath: string): void {
+  const marker = join(bundlePath, READY)
+  if (existsSync(marker)) {
+    unlinkSync(marker)
+    syncPath(bundlePath)
+  }
+  InternalHooks.step?.('create:cleanup', bundlePath)
+  rmSync(bundlePath, { recursive: true, force: true })
+}
+
 /**
  * Online copy -> full checks -> manifest -> READY last, all under the directory lock.
  * A bundle without READY is not a backup; prune removes it once nobody holds the lock.
- * @throws AggregateError propagated from lock acquisition or release, or created if bundle
- * creation throws a non-Error value and cleanup fails, or if multiple native cleanup steps fail
- * after successful creation.
+ * @throws AggregateError propagated from lock acquisition or release, or created when multiple
+ * creation or cleanup failures cannot be attached to a single primary error.
  */
 export async function createBundle(
   input: CreateBundleOptions & { directory: string; authenticity?: ArchiveAuthenticity }
@@ -287,33 +302,8 @@ export async function createBundle(
   assertSafeLayout(livePath, directory)
   const lock = await acquireCreateLock(directory, lockTimeoutMs)
   const warnings: string[] = []
-  let bundlePath: string | undefined
   let source: NativeDatabase | undefined
-  let primaryError: unknown
-  let failed = false
-  let result: CreateResult | undefined
-  const cleanupErrors: unknown[] = []
-  const cleanupFailedBundle = (error: unknown): unknown => {
-    if (!bundlePath) return error
-    try {
-      const marker = join(bundlePath, READY)
-      if (existsSync(marker)) {
-        unlinkSync(marker)
-        syncPath(bundlePath)
-      }
-      InternalHooks.step?.('create:cleanup', bundlePath)
-      rmSync(bundlePath, { recursive: true, force: true })
-    } catch (cleanupError) {
-      if (error instanceof Error) {
-        Object.defineProperty(error, 'cleanupError', { value: cleanupError })
-      } else {
-        const combined = new AggregateError([error, cleanupError], 'bundle cleanup failed')
-        Object.defineProperty(combined, 'cleanupError', { value: cleanupError })
-        return combined
-      }
-    }
-    return error
-  }
+  let creation: BundleCreation = { phase: 'unowned' }
   try {
     let journalMode: string
     try {
@@ -348,17 +338,17 @@ export async function createBundle(
     }
     const stamp = Math.max(clock, newestStamp + 1)
     const name = requireFormattedBundleName(stamp)
+    const bundlePath = join(directory, name)
     InternalHooks.step?.('create:naming', directory)
     try {
-      mkdirSync(join(directory, name), { mode: 0o700 })
+      mkdirSync(bundlePath, { mode: 0o700 })
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause
-      throw new E_BACKUP_UNSAFE(`${join(directory, name)} already exists`, {
+      throw new E_BACKUP_UNSAFE(`${bundlePath} already exists`, {
         cause,
       })
     }
-    // Only now is the folder ours to clean up.
-    bundlePath = join(directory, name)
+    creation = { phase: 'owned', path: bundlePath }
     syncPath(directory)
     const file = join(bundlePath, DATABASE)
     const migrationsTable = input.migrationsTable ?? 'adonis_schema'
@@ -419,42 +409,77 @@ export async function createBundle(
     writeDurable(join(bundlePath, READY), '')
     syncPath(bundlePath)
     syncPath(directory)
-    result = { name, path: bundlePath, createdAt: manifest.createdAt, manifest, warnings }
+    creation = {
+      phase: 'published',
+      result: { name, path: bundlePath, createdAt: manifest.createdAt, manifest, warnings },
+    }
   } catch (error) {
-    failed = true
-    primaryError = cleanupFailedBundle(error)
-  } finally {
-    try {
-      if (!borrowed) source?.close()
-    } catch (error) {
-      cleanupErrors.push(error)
-    }
-    try {
-      lock.release()
-    } catch (error) {
-      cleanupErrors.push(error)
+    creation = {
+      phase: 'failed',
+      path: creation.phase === 'owned' ? creation.path : undefined,
+      error,
     }
   }
-  if (failed) {
-    if (cleanupErrors.length) {
-      if (primaryError instanceof Error)
-        Object.defineProperty(primaryError, 'resourceCleanupErrors', { value: cleanupErrors })
-      else {
-        const combined = new AggregateError(
-          [primaryError, ...cleanupErrors],
-          'bundle creation and cleanup failed'
+
+  const resourceCleanupErrors: unknown[] = []
+  try {
+    if (!borrowed) source?.close()
+  } catch (error) {
+    resourceCleanupErrors.push(error)
+  }
+  let bundleCleanupFailure: { error: unknown } | undefined
+  const bundlePath = creation.phase === 'failed' ? creation.path : creation.result.path
+  if (bundlePath && (creation.phase === 'failed' || resourceCleanupErrors.length)) {
+    try {
+      removeFailedBundle(bundlePath)
+    } catch (error) {
+      bundleCleanupFailure = { error }
+    }
+  }
+  // Release can relinquish the transaction and then fail to close, so bundle cleanup ends here.
+  try {
+    lock.release()
+  } catch (error) {
+    resourceCleanupErrors.push(error)
+  }
+
+  if (creation.phase === 'published' && resourceCleanupErrors.length === 0) return creation.result
+
+  let failure: unknown
+  if (creation.phase === 'failed') {
+    failure = creation.error
+    if (resourceCleanupErrors.length) {
+      if (
+        !(failure instanceof Error) ||
+        !Object.isExtensible(failure) ||
+        Object.hasOwn(failure, 'resourceCleanupErrors')
+      ) {
+        failure = new AggregateError(
+          [failure, ...resourceCleanupErrors],
+          'bundle creation and cleanup failed',
+          { cause: failure }
         )
-        Object.defineProperty(combined, 'resourceCleanupErrors', { value: cleanupErrors })
-        throw combined
       }
+      Object.defineProperty(failure, 'resourceCleanupErrors', { value: resourceCleanupErrors })
     }
-    throw primaryError
+  } else if (resourceCleanupErrors.length === 1) {
+    failure = resourceCleanupErrors[0]
+  } else {
+    failure = new AggregateError(resourceCleanupErrors, 'native resource cleanup failed')
+    Object.defineProperty(failure, 'resourceCleanupErrors', { value: resourceCleanupErrors })
   }
-  if (cleanupErrors.length === 1) throw cleanupFailedBundle(cleanupErrors[0])
-  if (cleanupErrors.length > 1) {
-    const failure = new AggregateError(cleanupErrors, 'native resource cleanup failed')
-    Object.defineProperty(failure, 'resourceCleanupErrors', { value: cleanupErrors })
-    throw cleanupFailedBundle(failure)
+  if (bundleCleanupFailure) {
+    const cleanupError = bundleCleanupFailure.error
+    if (
+      !(failure instanceof Error) ||
+      !Object.isExtensible(failure) ||
+      Object.hasOwn(failure, 'cleanupError')
+    ) {
+      failure = new AggregateError([failure, cleanupError], 'bundle cleanup failed', {
+        cause: failure,
+      })
+    }
+    Object.defineProperty(failure, 'cleanupError', { value: cleanupError })
   }
-  return result!
+  throw failure
 }

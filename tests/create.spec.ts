@@ -373,7 +373,7 @@ test.group('createBundle', (group) => {
     }
   })
 
-  test('preserves the failed lock release aggregate and unpublishes the copied bundle', async ({
+  test('preserves the failed lock release aggregate and the published bundle', async ({
     assert,
   }) => {
     const livePath = join(root, 'live.db')
@@ -407,11 +407,7 @@ test.group('createBundle', (group) => {
       assert.strictEqual(aggregate.errors[0], false)
       assert.strictEqual(aggregate.errors[1], closeFailure)
       assert.deepEqual(aggregate.resourceCleanupErrors, aggregate.errors)
-      assert.deepEqual(archive.list(), [])
-      assert.deepEqual(
-        readdirSync(archive.directory).filter((name) => name.startsWith('bak-')),
-        []
-      )
+      assert.equal(archive.verify().name, archive.list()[0]?.name)
     } finally {
       prototype.exec = originalExec
       prototype.close = originalClose
@@ -419,43 +415,96 @@ test.group('createBundle', (group) => {
     }
   })
 
-  test('native cleanup failures after READY leave no published recovery point', async ({
+  test('a lock close failure after rollback leaves a verified recovery point', async ({
     assert,
   }) => {
-    const live = join(root, 'live.db')
+    const livePath = join(root, 'dinah-lance.db')
+    makeLiveDatabase(livePath).close()
+    const archive = new BackupArchive(join(root, 'b'))
+    archive.prepareDirectory()
+    const prototype = Database.prototype as { close: (this: { name: string }) => void }
+    const originalClose = prototype.close
+    const closeFailure = new Error('archive lock close failed')
+    prototype.close = function () {
+      originalClose.call(this)
+      if (this.name === join(archive.directory, '.backup.lock')) throw closeFailure
+    }
+    try {
+      const failure = await archive.create({ livePath }).catch((error: unknown) => error)
+      assert.strictEqual(failure, closeFailure)
+      assert.equal(archive.verify().name, archive.list()[0]?.name)
+    } finally {
+      prototype.close = originalClose
+    }
+    archive.acquireLock().release()
+  })
+
+  test('a source close failure cleans up while holding the archive lock', async ({ assert }) => {
+    const live = join(root, 'barbara-gordon.db')
     makeLiveDatabase(live).close()
     const directory = join(root, 'b')
     mkdirSync(directory, { mode: 0o700 })
     const prototype = Database.prototype as { close: (this: { name: string }) => void }
     const originalClose = prototype.close
-    for (const failedPath of [live, join(directory, '.backup.lock')]) {
-      let failedHandle: { name: string } | undefined
-      prototype.close = function () {
-        if (this.name === failedPath) {
-          failedHandle = this
-          throw new Error('native close failed')
-        }
-        originalClose.call(this)
+    let failedHandle: { name: string } | undefined
+    let pruneFailure: unknown
+    prototype.close = function () {
+      if (this.name === live) {
+        failedHandle = this
+        throw new Error('native close failed')
       }
-      InternalHooks.step = (step) => {
-        if (step === 'create:cleanup') throw new Error('recursive cleanup refused')
-      }
+      originalClose.call(this)
+    }
+    InternalHooks.step = (step) => {
+      if (step !== 'create:cleanup') return
       try {
-        const error = await createBundle({ livePath: live, directory }).catch(
-          (caught: unknown) => caught
-        )
-        assert.match(String(error), /native close failed/)
-        assert.match(
-          String((error as { cleanupError?: unknown }).cleanupError),
-          /recursive cleanup refused/
-        )
-        assert.deepEqual(listBundles(directory), [])
-        assert.throws(() => verifyBundle(directory), /no READY bundle/)
-      } finally {
-        InternalHooks.step = undefined
-        prototype.close = originalClose
-        if (failedHandle) originalClose.call(failedHandle)
+        new BackupArchive(directory).prune({ keep: 1, lockTimeoutMs: 50 })
+      } catch (error) {
+        pruneFailure = error
       }
+      throw new Error('recursive cleanup refused')
+    }
+    try {
+      const error = await createBundle({ livePath: live, directory }).catch(
+        (caught: unknown) => caught
+      )
+      assert.match(String(error), /native close failed/)
+      assert.match(
+        String((error as { cleanupError?: unknown }).cleanupError),
+        /recursive cleanup refused/
+      )
+      assert.match(String(pruneFailure), /is locked by an operation on this event loop/)
+      assert.equal(code(pruneFailure), 'E_BACKUP_LOCKED')
+      assert.deepEqual(listBundles(directory), [])
+      assert.throws(() => verifyBundle(directory), /no READY bundle/)
+      acquireLock(directory).release()
+    } finally {
+      InternalHooks.step = undefined
+      prototype.close = originalClose
+      if (failedHandle) originalClose.call(failedHandle)
+    }
+  })
+
+  test('a frozen create error preserves a failed bundle cleanup', async ({ assert }) => {
+    const livePath = join(root, 'kate-kane.db')
+    makeLiveDatabase(livePath).close()
+    const directory = join(root, 'b')
+    const primary = Object.freeze(new Error('copy interrupted'))
+    const cleanupFailure = new Error('recursive cleanup refused')
+    InternalHooks.step = (step) => {
+      if (step === 'create:copied') throw primary
+      if (step === 'create:cleanup') throw cleanupFailure
+    }
+    try {
+      const failure = await createBundle(prepared({ livePath, directory })).catch(
+        (error: unknown) => error
+      )
+      assert.instanceOf(failure, AggregateError)
+      assert.deepEqual((failure as AggregateError).errors, [primary, cleanupFailure])
+      assert.strictEqual((failure as { cleanupError: unknown }).cleanupError, cleanupFailure)
+      acquireLock(directory).release()
+    } finally {
+      InternalHooks.step = undefined
     }
   })
 

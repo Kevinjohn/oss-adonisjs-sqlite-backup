@@ -58,13 +58,15 @@ export function overwrite(path: string, offset: number, bytes: string) {
 
 /** Fork tests/helpers/child.ts and wait for its ready message. */
 export function startChild(
-  mode: 'lock' | 'writer' | 'create' | 'crash-create' | 'crash-prune',
+  mode: 'lock' | 'abandoned-lock' | 'writer' | 'create' | 'crash-create' | 'crash-prune',
   arg: string,
   ...extra: string[]
 ): Promise<ChildProcess> {
   return new Promise((resolve, reject) => {
+    const execArgv = ['--import=@poppinss/ts-exec', '--no-warnings']
+    if (mode === 'abandoned-lock') execArgv.push('--expose-gc')
     const child = fork(new URL('./helpers/child.ts', import.meta.url), [mode, arg, ...extra], {
-      execArgv: ['--import=@poppinss/ts-exec', '--no-warnings'],
+      execArgv,
     })
     let ready = false
     const timer = setTimeout(

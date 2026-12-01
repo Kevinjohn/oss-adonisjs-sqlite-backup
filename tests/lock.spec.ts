@@ -3,7 +3,8 @@ import { test } from '@japa/runner'
 import { errors } from '../index.ts'
 // @ts-expect-error better-sqlite3 does not publish declarations
 import Database from 'better-sqlite3'
-import { linkSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { linkSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { acquireCreateLock, acquireLock } from '../src/lock.ts'
 import { startChild, stopChild, createTemporaryRoot } from './helpers.ts'
@@ -38,6 +39,23 @@ test.group('Directory lock', () => {
       first.release()
       first.release()
       acquireLock(root).release()
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('an abandoned holder can be collected and replaced', async ({ assert }) => {
+    const { root, cleanup } = createTemporaryRoot()
+    const directory = join(root, 'kendra-saunders')
+    mkdirSync(directory)
+    try {
+      const child = await startChild('abandoned-lock', directory)
+      try {
+        if (child.exitCode === null && child.signalCode === null) await once(child, 'close')
+        assert.strictEqual(child.exitCode, 0)
+      } finally {
+        await stopChild(child)
+      }
     } finally {
       cleanup()
     }
@@ -83,6 +101,60 @@ test.group('Directory lock', () => {
       try {
         lock.release()
       } finally {
+        cleanup()
+      }
+    }
+  })
+
+  test('after rollback succeeds, release retries close without affecting a new holder', ({
+    assert,
+  }) => {
+    const { root, cleanup } = createTemporaryRoot()
+    const directory = join(root, 'ted-kord')
+    mkdirSync(directory)
+    type Handle = { name: string }
+    const prototype = Database.prototype as {
+      exec: (this: Handle, sql: string) => unknown
+      close: (this: Handle) => void
+    }
+    const { exec, close } = prototype
+    const first = acquireLock(directory)
+    const closeFailure = new Error('first close failed')
+    let firstHandle: Handle | undefined
+    let rollbacks = 0
+    let second: ReturnType<typeof acquireLock> | undefined
+    prototype.exec = function (sql) {
+      if (sql === 'ROLLBACK' && this.name === join(directory, '.backup.lock')) rollbacks++
+      return exec.call(this, sql)
+    }
+    prototype.close = function () {
+      firstHandle = this
+      throw closeFailure
+    }
+    try {
+      assert.throws(() => first.release(), closeFailure.message)
+      const rolledBackHandle = firstHandle
+      prototype.close = function () {
+        assert.strictEqual(this, rolledBackHandle)
+        close.call(this)
+      }
+      second = acquireLock(directory)
+      first.release()
+      first.release()
+      assert.equal(rollbacks, 1)
+      assert.throws(
+        () => acquireLock(directory, 50),
+        errors.E_BACKUP_LOCKED,
+        /is locked by an operation on this event loop/
+      )
+    } finally {
+      prototype.exec = exec
+      prototype.close = close
+      try {
+        if (firstHandle) close.call(firstHandle)
+        else first.release()
+      } finally {
+        second?.release()
         cleanup()
       }
     }
@@ -243,7 +315,7 @@ test.group('Directory lock', () => {
     assert,
   }) => {
     const { root, cleanup } = createTemporaryRoot()
-    const holder = acquireLock(root)
+    const holder = await startChild('lock', root)
     const prototype = Database.prototype as {
       exec: (this: { name: string }, sql: string) => unknown
       close: (this: { name: string }) => void
@@ -291,7 +363,7 @@ test.group('Directory lock', () => {
       await closeAttempted
       prototype.exec = originalExec
       prototype.close = originalClose
-      holder.release()
+      await stopChild(holder)
       holderReleased = true
 
       const result = await acquisition
@@ -306,7 +378,7 @@ test.group('Directory lock', () => {
       prototype.exec = originalExec
       prototype.close = originalClose
       try {
-        if (!holderReleased) holder.release()
+        if (!holderReleased) await stopChild(holder)
       } finally {
         try {
           acquiredLock?.release()

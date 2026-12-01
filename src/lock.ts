@@ -16,7 +16,11 @@ const DAMAGED = new Set(['SQLITE_NOTADB', 'SQLITE_CORRUPT'])
 export const MAX_LOCK_TIMEOUT_MS = 2_147_483_647
 
 class LocalLockRegistry {
-  static #handlesByPath = new Map<string, WeakRef<NativeDatabase>>()
+  static readonly #handlesByPath = new Map<string, WeakRef<NativeDatabase>>()
+  static readonly #finalizer = new FinalizationRegistry<{
+    path: string
+    reference: WeakRef<NativeDatabase>
+  }>(({ path, reference }) => this.#forget(path, reference))
 
   static isHeld(path: string): boolean {
     return Boolean(this.#handlesByPath.get(path)?.deref()?.inTransaction)
@@ -25,15 +29,26 @@ class LocalLockRegistry {
   static register(path: string, handle: NativeDatabase): WeakRef<NativeDatabase> {
     const reference = new WeakRef(handle)
     this.#handlesByPath.set(path, reference)
+    this.#finalizer.register(handle, { path, reference }, reference)
     return reference
   }
 
   static unregister(path: string, reference: WeakRef<NativeDatabase>): void {
+    this.#finalizer.unregister(reference)
+    this.#forget(path, reference)
+  }
+
+  static #forget(path: string, reference: WeakRef<NativeDatabase>): void {
     if (this.#handlesByPath.get(path) === reference) {
       this.#handlesByPath.delete(path)
     }
   }
 }
+
+type LockPhase =
+  | { phase: 'held'; handle: NativeDatabase; reference: WeakRef<NativeDatabase> }
+  | { phase: 'rolled_back'; handle: NativeDatabase }
+  | { phase: 'released' }
 
 export function assertLockTimeout(timeoutMs: number): void {
   if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > MAX_LOCK_TIMEOUT_MS) {
@@ -44,7 +59,8 @@ export function assertLockTimeout(timeoutMs: number): void {
 }
 
 /**
- * @throws AggregateError when exclusive acquisition throws a non-Error value and closing also fails.
+ * @throws AggregateError when acquisition and close both fail and the acquisition error cannot
+ * carry the close failure.
  */
 function acquireNativeLock(path: string, timeoutMs: number): NativeDatabase {
   let handle: NativeDatabase
@@ -60,7 +76,11 @@ function acquireNativeLock(path: string, timeoutMs: number): NativeDatabase {
     try {
       handle.close()
     } catch (closeError) {
-      if (error instanceof Error) {
+      if (
+        error instanceof Error &&
+        Object.isExtensible(error) &&
+        !Object.hasOwn(error, 'resourceCleanupErrors')
+      ) {
         Object.defineProperty(error, 'resourceCleanupErrors', { value: [closeError] })
       } else {
         const failure = new AggregateError(
@@ -104,6 +124,8 @@ function truncateLockFile(path: string): void {
  * the OS drops it when the holder dies: no PID files, no stale-lock takeover, no PID-reuse hazard.
  * Local filesystems only (POSIX advisory locks are unreliable over NFS). Keep the returned object
  * referenced until `release()`: a garbage-collected handle is closed, which releases the lock.
+ * A holder on this event loop causes an immediate E_BACKUP_LOCKED error. Synchronous waiting
+ * would prevent that holder from releasing the lock. The timeout applies to other holders.
  *
  * The lock file never holds data, so a damaged (non-empty, non-SQLite) one is truncated and the
  * lock retried. That is safe: nobody can hold a lock on a damaged file, and truncating the empty
@@ -125,14 +147,17 @@ function acquireLockAttempt(
   if (stat && !stat.isFile()) {
     throw new E_BACKUP_UNSAFE(`lock path ${path} is not a regular file`)
   }
+  if (LocalLockRegistry.isHeld(path)) {
+    throw new E_BACKUP_LOCKED(
+      `backup directory ${directory} is locked by an operation on this event loop`
+    )
+  }
   let handle: NativeDatabase
   try {
-    // A holder on this event loop cannot make progress while SQLite waits synchronously.
-    const wait = LocalLockRegistry.isHeld(path) ? 0 : timeoutMs
-    handle = acquireNativeLock(path, wait)
+    handle = acquireNativeLock(path, timeoutMs)
   } catch (error) {
     if (error instanceof Error && 'resourceCleanupErrors' in error) throw error
-    const code = (error as { code?: string }).code
+    const code = (error as { code?: string } | null | undefined)?.code
     if (code === 'SQLITE_BUSY') {
       throw new E_BACKUP_LOCKED(`backup directory ${directory} is locked`, {
         cause: error,
@@ -148,41 +173,49 @@ function acquireLockAttempt(
     truncateLockFile(path)
     return acquireLockAttempt(directory, timeoutMs, true)
   }
-  const reference = LocalLockRegistry.register(path, handle)
-  let released = false
+  let state: LockPhase = {
+    phase: 'held',
+    handle,
+    reference: LocalLockRegistry.register(path, handle),
+  }
   return {
     release() {
-      if (released) return
-      let rollbackError: unknown
-      let rollbackFailed = false
-      try {
-        handle.exec('ROLLBACK')
-      } catch (error) {
-        rollbackError = error
-        rollbackFailed = true
+      if (state.phase === 'released') return
+      let rollbackFailure: { error: unknown } | undefined
+      if (state.phase === 'held') {
+        try {
+          state.handle.exec('ROLLBACK')
+        } catch (error) {
+          rollbackFailure = { error }
+        }
+        if (!state.handle.inTransaction) {
+          LocalLockRegistry.unregister(path, state.reference)
+          state = { phase: 'rolled_back', handle: state.handle }
+        }
       }
-      let closeError: unknown
-      let closeFailed = false
       try {
-        handle.close()
-        released = true
-        LocalLockRegistry.unregister(path, reference)
-      } catch (error) {
-        closeError = error
-        closeFailed = true
-      }
-      if (rollbackFailed && closeFailed) {
-        if (rollbackError instanceof Error) {
+        state.handle.close()
+      } catch (closeError) {
+        if (!rollbackFailure) throw closeError
+        const rollbackError = rollbackFailure.error
+        if (
+          rollbackError instanceof Error &&
+          Object.isExtensible(rollbackError) &&
+          !Object.hasOwn(rollbackError, 'resourceCleanupErrors')
+        ) {
           Object.defineProperty(rollbackError, 'resourceCleanupErrors', { value: [closeError] })
           throw rollbackError
         }
         const failures = [rollbackError, closeError]
-        const combined = new AggregateError(failures, 'lock release failed')
+        const combined = new AggregateError(failures, 'lock release failed', {
+          cause: rollbackError,
+        })
         Object.defineProperty(combined, 'resourceCleanupErrors', { value: failures })
         throw combined
       }
-      if (rollbackFailed) throw rollbackError
-      if (closeFailed) throw closeError
+      if (state.phase === 'held') LocalLockRegistry.unregister(path, state.reference)
+      state = { phase: 'released' }
+      if (rollbackFailure) throw rollbackFailure.error
     },
   }
 }
