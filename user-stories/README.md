@@ -6,6 +6,8 @@ Source baseline: [`ee6a171`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-ba
 
 Prune and stopped-server operator stories were refreshed against main at `0840c142` (PR #164).
 
+Setup, programmatic backups and the affected bundle operations were refreshed against [`46408b1`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/commit/46408b1d2c1937aa89ddda9a1abd507caadb1e20) for unreleased opt-in archive authentication (PR #167). The operations themselves are available in [v0.7.0](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/tree/v0.7.0).
+
 The README and source define available operations. “Operator” describes where the operation runs; it is not evidence of runtime verification.
 
 ## Index

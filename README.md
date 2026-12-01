@@ -4,7 +4,7 @@
 [![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933)](package.json)
 [![AdonisJS 7](https://img.shields.io/badge/AdonisJS-7-5a45ff)](https://adonisjs.com)
 
-> Pre-release (`0.7.0`). Installed from GitHub releases; not published to npm.
+> Latest pre-release: [v0.7.0](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/tree/v0.7.0). Install from GitHub releases. Archive authentication is unreleased and documented separately below.
 
 SQLite backup and safe upgrade tooling for AdonisJS 7 Lucid apps (`better-sqlite3`):
 
@@ -34,7 +34,7 @@ verified file so you switch over only when ready.
 
 ## Install
 
-Requires Node.js 24+, AdonisJS 7, Lucid 22, `better-sqlite3` 13 and `@adonisjs/assembler` (dev
+To install v0.7.0, use the commands below. This release requires Node.js 24+, AdonisJS 7, Lucid 22, `better-sqlite3` 13 and `@adonisjs/assembler` (dev
 dependency for configure) on Linux/macOS (Windows is not supported)
 ([0.7.0 release notes](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/tag/v0.7.0)):
 
@@ -43,9 +43,9 @@ pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/downlo
 node ace configure @kevinjohn/adonisjs-sqlite-backup
 ```
 
-Set `directory` in `config/backup.ts` to a private local directory outside your database file's
-folder. The generated config uses `storage/backups`. To configure it through an environment
-variable such as `BACKUP_DIR`, declare that variable in your app's `start/env.ts` and read it into
+Set `directory` in `config/backup.ts` to a private local directory that does not contain the live database.
+A sibling archive folder is valid. The generated config uses `storage/backups`. To configure it
+through an environment variable such as `BACKUP_DIR`, declare that variable in your app's `start/env.ts` and read it into
 `directory` in `config/backup.ts`. You can then run the commands below.
 
 ```sh
@@ -56,14 +56,17 @@ node ace db:upgrade
 
 ## Commands
 
-| Command                                                            | What it does                                                                                                      |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `node ace db:backup create`                                        | Online snapshot, `integrity_check` + `foreign_key_check`, SHA-256 manifest, `READY`                               |
-| `node ace db:backup list [--directory path]`                       | Lists `READY` bundles oldest first                                                                                |
-| `node ace db:backup verify [--bundle name]`                        | Re-checks `READY`, size, SHA-256 and SQLite integrity (default: newest)                                           |
-| `node ace db:backup restore-prepare --target path [--bundle name]` | Stages and verifies a copy at `--target` without touching the live file                                           |
-| `node ace db:backup prune [--keep n]`                              | Keeps the newest verified bundles according to config `keep` (default `7`) or `--keep` and clears unfinished runs |
-| `node ace db:upgrade [--no-schema-generate]`                       | Runs pending Lucid migrations after the [pre-migration backup check](#upgrading-a-database)                       |
+| Command                                                                               | What it does                                                                                                      |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `node ace db:backup create`                                                           | Online snapshot, `integrity_check` + `foreign_key_check`, SHA-256 manifest, `READY`                               |
+| `node ace db:backup list [--directory path]`                                          | Lists `READY` bundles in ascending bundle-name order                                                              |
+| `node ace db:backup verify [--bundle name] [--directory path]`                        | Re-checks `READY`, size, SHA-256 and SQLite integrity (default: newest)                                           |
+| `node ace db:backup restore-prepare --target path [--bundle name] [--directory path]` | Stages and verifies a copy at `--target` without touching the live file                                           |
+| `node ace db:backup prune [--keep n]`                                                 | Keeps the newest verified bundles according to config `keep` (default `7`) or `--keep` and clears unfinished runs |
+| `node ace db:upgrade [--no-schema-generate]`                                          | Runs pending Lucid migrations after the [pre-migration backup check](#upgrading-a-database)                       |
+
+Verify and restore preparation select the newest READY bundle by name before validating it.
+If validation fails, use `--bundle` to select the intended recovery point explicitly.
 
 ## Service and configuration
 
@@ -79,7 +82,8 @@ import backup from '@kevinjohn/adonisjs-sqlite-backup/services/main'
 if (backup.config.directory) {
   backup.checkSource()
   backup.prepareDirectory()
-  // Schedule backup.create() followed by backup.prune() outside web requests.
+  // On an unsigned backup host or a host with both signing and verification keys,
+  // schedule backup.create() followed by backup.prune() outside web requests.
 }
 ```
 
@@ -88,6 +92,9 @@ from `@kevinjohn/adonisjs-sqlite-backup`. For the standalone `archive.create()` 
 `migrationsTable` to override `adonis_schema`. See the [programmatic backup guide](user-stories/integration/us-int-01-programmatic-backups.md).
 
 ### Authenticating off-host backups
+
+This section describes unreleased source behavior. In v0.7.0, use
+`new BackupArchive(directory)` and the unsigned format-1 checks described above.
 
 For bundles transferred through shared storage or imported from another host, configure
 `authenticity` with trusted Ed25519 keys kept outside the archive. Load the keys from a protected
@@ -108,16 +115,22 @@ export default defineConfig({
 ```
 
 For standalone operations, pass the same options to `new BackupArchive(directory, { authenticity })`.
-On a recovery host, load only the trusted `verificationKey`. Creation requires the matching
-`signingKey`. Copy the whole bundle, including `manifest.sig`, to a private local archive directory
-before running `verify` or `restore-prepare`. The Ace `--directory` override uses the app's
-configured key. The signature covers the exact bytes of `manifest.json`, whose SHA-256 checksum
-binds it to the database file. Keep the manifest bytes intact during transfer. Authentication
-covers bundle contents. Select the intended recovery point using trusted records.
+Each configuration accepts one trusted `verificationKey`. On a recovery host, configure only
+that key and leave create out of its schedule. A signing host must also provide the matching
+`signingKey`. A private key alone is invalid.
+
+Copy the whole bundle, including the regular 64-byte `manifest.sig` file, to a private local
+archive directory before running `verify` or `restore-prepare`. The Ace `--directory` override uses
+the app's configured key. The signature covers the exact bytes of `manifest.json`, whose SHA-256
+checksum binds it to the database file. Keep the manifest bytes intact during transfer and select
+the intended recovery point using trusted records.
 
 When authenticity is configured, `verify` and `restore-prepare` reject missing or invalid signatures
-with `E_BACKUP_INVALID`. Prune leaves those bundles in place, reports them in `failed`, and excludes
-them from the keep count. An older unsigned format-1 bundle remains readable without `authenticity`.
+with `E_BACKUP_INVALID`. Restore preparation checks the signature before copying to the target.
+Prune leaves bundles with missing or invalid signatures in place, reports them in `failed`, and
+excludes them from the keep count. An unexpected filesystem error while reading a signature can
+stop prune before any removal. The list operation reads publication metadata without checking
+signatures. An older unsigned format-1 bundle remains readable without `authenticity`.
 When adding enforcement to an existing recovery workflow, create a fresh signed backup first.
 For recovery from a prior unsigned bundle, assess its provenance and use a separate archive
 configuration without authenticity only for a trusted copy. When rotating the signing key, retain
@@ -129,7 +142,9 @@ the previous trusted public key to verify and restore bundles created with that 
 It runs migrations without making a bundle for an in-memory database or a database with no tables.
 Otherwise it writes a verified bundle to the `pre-migration` subdirectory of the configured backup
 directory, or to `<database>.backups` beside the database when no directory is configured. It uses
-the same `lockTimeoutMs`, `requireWal` and `authenticity` settings as `db:backup create`.
+the same `lockTimeoutMs` and `requireWal` settings as `db:backup create`. With the unreleased
+[archive authentication](#authenticating-off-host-backups) enabled, it also applies that policy.
+Migrations start only after backup creation resolves successfully, including create finalization.
 
 Prune scans the resolved archive root. A separate `pre-migration` directory stays outside that
 scan. Its bundles can become subject to retention if it resolves to the archive root through a
@@ -137,7 +152,7 @@ symlink or if you later use a pre-migration destination as the archive root.
 
 ## Restoring
 
-Run `node ace db:backup restore-prepare --target path [--bundle name]` to stage and verify a copy.
+Run `node ace db:backup restore-prepare --target path [--bundle name] [--directory path]` to stage and verify a copy.
 Keep the target's parent writable only by trusted users. Review the staged copy before switching
 the application to it. See the [restore preparation guide](user-stories/prepare-restore/us-op-04-prepare-restore.md).
 
@@ -155,12 +170,14 @@ Override service methods with `using fake = await fakeSqliteBackup(app, { list: 
 
 - **Separate local directory, WAL mode.** The backup root must not contain the live database, must
   live on a local filesystem (not NFS, for `.backup.lock`), and should use WAL mode (`requireWal`).
+  Create, prune and restore preparation reject group- or other-writable archive roots. List and
+  verify can read those roots. `prepareDirectory()` sets the root to `0700`.
 - **Run outside HTTP requests.** Bundle creation awaits the native online backup, then performs
   synchronous filesystem and database integrity checks. Pruning performs those checks for each
   `READY` bundle under the archive lock. Run both operations via Ace or a scheduled worker.
-- **Retention counts verified bundles.** Pruning reports invalid `READY` bundles and leaves them
-  in place for inspection. Ace exits nonzero when it reports a bundle failure. An unexpected
-  verification error such as a disk read failure stops the run before pruning begins.
+- **Retention counts verified bundles.** Pruning records recognized content and signature failures and leaves those bundles in place for
+  inspection. Ace exits nonzero when it reports a bundle failure. An unrecognized operational error,
+  such as a disk read failure during verification, aborts the scan before removal begins.
 
 ## Errors
 
@@ -172,8 +189,7 @@ Import `errors` from `@kevinjohn/adonisjs-sqlite-backup`. The package codes
 
 - **User stories**: [user-stories/README.md](user-stories/README.md) — source-reviewed backup,
   verify, prune, `db:upgrade`, restore-prepare and `OperatorDatabase` flows with Mermaid diagrams.
-- **Design & limits**: [DECISIONS.md](DECISIONS.md) — filesystem/symlink rules, lock semantics,
-  manifest format and standalone API adoption notes.
+- **Design decisions**: [DECISIONS.md](DECISIONS.md) — standalone API adoption and Ace binding resolution.
 - **Project files**: [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md),
   [SECURITY.md](SECURITY.md).
 

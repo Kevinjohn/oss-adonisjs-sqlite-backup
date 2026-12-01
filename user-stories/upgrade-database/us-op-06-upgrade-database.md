@@ -3,7 +3,7 @@
 As a host operator, I want the `db:upgrade` Ace command to create a verified pre-migration backup bundle of the SQLite database before running pending migrations so that a failed or unwanted migration has a recovery point.
 
 **Status:** Operator; current Ace command.
-**Access:** Host operator with access to the Lucid `better-sqlite3` primary connection. Schema generation uses the `@adonisjs/lucid/commands` loader registered by the [configure hook](../setup/us-setup-01-configure-backups.md). For a file-backed database with tables, the operator also needs a writable pre-migration backup location.
+**Access:** Host operator with access to the Lucid `better-sqlite3` primary connection. Schema generation uses the `@adonisjs/lucid/commands` loader registered by the [configure hook](../setup/us-setup-01-configure-backups.md). For a file-backed database with at least one table, the operator also needs a writable pre-migration backup location.
 **Entry:** `node ace db:upgrade [--no-schema-generate]`; run as an operator task, not in a web request.
 **Documentation:** [Upgrading a database](../../README.md#upgrading-a-database).
 **Release note:** Since v0.3.0, the pre-migration backup bundle uses the primary connection's migrations table and the backup configuration's `lockTimeoutMs` and `requireWal`, and reports non-WAL warnings.
@@ -17,10 +17,10 @@ As a host operator, I want the `db:upgrade` Ace command to create a verified pre
 | `--no-schema-generate` | Boolean flag | Optional; `--schema-generate` defaults to true. When off, skip the separate schema-generation step |
 
 - The command refuses with `Upgrade failed: …` and exit code 1 when the primary connection is not `better-sqlite3`.
-- A database with no row of type `table` in `sqlite_master`, or an in-memory database, is migrated without a pre-migration backup bundle. Views or SQLite header metadata alone do not meet the table condition.
+- A database with no row of type `table` in `sqlite_master`, or an in-memory database, is migrated without a pre-migration backup bundle. Views or SQLite header metadata alone do not meet the table condition. If the filename is not `:memory:` and a table exists, an empty filename or `file:` URI is refused before backup or migrations.
 - Otherwise it writes a verified bundle to `pre-migration` under the configured backup `directory`, or to `<database>.backups` beside the database when no directory is configured, and reports `Pre-upgrade backup written <path>`. A distinct `pre-migration` child is outside the configured root’s immediate retention scan; a symlink resolving it to the root or later configuring the fallback as the root subjects those bundles to retention.
-- The bundle uses the primary connection's migrations table (`migrations.tableName`, default `adonis_schema`) and the backup config's `lockTimeoutMs` and `requireWal`, as `db:backup create` does. A non-WAL source is reported as a warning, or refused with `requireWal: true`.
-- If the bundle cannot be written, nothing is migrated and the command exits 1. Otherwise it runs the pending migrations with Lucid's migration runner, logging each migrated file or `Already up to date`. A migration failure is reported as one `Upgrade failed: …` line without a stack trace, exits 1, keeps the migration error in `error` and skips generation. After success outside production, schema generation runs by default on the primary connection. A nonzero or absent generator exit code becomes the command's exit code (default 1), and any generator error is retained. `completed()` adds no `Upgrade failed` line for the child failure; any child-owned output remains.
+- The bundle uses the primary connection's migrations table (`migrations.tableName`, default `adonis_schema`) and the backup config's `lockTimeoutMs` and `requireWal`, as `db:backup create` does. It also uses the same unreleased [Archive authentication](../REFERENCE.md#archive-authentication) policy on the branch that writes a bundle, even when the directory is the fallback. If authentication is enabled and only the verification key is configured, bundle creation fails and migrations do not run. A non-WAL source is reported as a warning, or refused with `requireWal: true`.
+- The backup branch must resolve `createBundle()` successfully before migration starts. A late create failure stops the upgrade even if failed cleanup leaves READY visible. On success it runs the pending migrations with Lucid's migration runner, logging each migrated file or `Already up to date`. A migration failure is reported as one `Upgrade failed: …` line without a stack trace, exits 1, keeps the migration error in `error` and skips generation. After success outside production, schema generation runs by default on the primary connection. A nonzero or absent generator exit code becomes the command's exit code (default 1), and any generator error is retained. `completed()` adds no `Upgrade failed` line for the child failure; any child-owned output remains.
 
 ## User flow
 
@@ -28,12 +28,14 @@ As a host operator, I want the `db:upgrade` Ace command to create a verified pre
 flowchart TD
     A["Operator runs db:upgrade"] --> B{"Primary connection is better-sqlite3?"}
     B -->|No| C["See Upgrade failed; exit 1"]
-    B -->|Yes| D{"Database has tables and is on disk?"}
-    D -->|No| G["Run pending migrations without a backup bundle"]
-    D -->|Yes| E["Write verified backup bundle to pre-migration or database.backups"]
-    E --> F{"Backup bundle written?"}
+    B -->|Yes| D{"SQLite filename is :memory: or database has no table?"}
+    D -->|Yes: skip backup| G["Run pending migrations"]
+    D -->|No| S{"Filename is nonempty and not a file URI?"}
+    S -->|No| X["Report invalid SQLite source and exit 1 before backup or migrations"]
+    S -->|Yes| E["Write verified backup to pre-migration or database.backups; sign if unreleased authentication is configured"]
+    E --> F{"Backup creation finished successfully?"}
     F -->|No| C
-    F -->|Yes| G
+    F -->|Yes: backup ready| G
     G --> H{"Migrations succeed?"}
     H -->|No| I["See Upgrade failed; exit 1; restore-prepare if a bundle was written"]
     H -->|Yes| J["Generate schema if enabled outside production"]
@@ -56,7 +58,7 @@ flowchart TD
     F1 -->|No| X
     F1 -->|Yes| F["preMigrationBackupDirectory; assertSafeLayout; prepareDirectory"]
     F -->|Failure| X
-    F --> G["createBundle with livePath, directory, migrations table, lockTimeoutMs and requireWal; log warnings"]
+    F --> G["createBundle with livePath, directory, migrations table, lockTimeoutMs, requireWal and authenticity; log warnings and bundle path"]
     G -->|failure| X
     G -->|success| H
     H -->|Throws| X
