@@ -15,11 +15,11 @@ As a host operator, I want to list READY bundles so that I can see available rec
 | ------------- | ----------- | ------------------------------------------------------------------------------- |
 | `--directory` | String flag | Optional; read-only override for this operation; configured directory otherwise |
 
-- `listBundles()` includes only real bundle directories with READY, ordered oldest first; Ace prints bundle names.
-- An existing empty directory prints no bundle names; a missing directory fails. A concurrently removed publication is skipped; a READY bundle with unreadable manifest fails and identifies the bundle.
+- `listBundles()` includes only real bundle directories with READY, ordered by ascending bundle name regardless of manifest `createdAt`; Ace prints bundle names.
+- An existing empty directory prints no bundle names; a missing directory fails. A concurrently removed publication is skipped; a malformed publication with READY still present fails with `E_BACKUP_INVALID` and identifies the bundle.
 - Listing is lock-free and does not alter bundles. The override also works when configured operations are disabled. The standalone method uses the archive instance’s directory.
 
-- The service and the standalone archive return summaries with name, path and creation time. Ace prints names. Listing requires a regular READY marker and a regular manifest with a canonical UTC timestamp, and does not hash or open the database. [Manifest reader](../../src/bundles.ts)
+- The service and the standalone archive return summaries with name, path and creation time. Ace prints names. Listing requires a regular READY marker and a regular manifest with a canonical UTC timestamp, and uses publication metadata only. It reads no signature, even with unreleased [Archive authentication](../REFERENCE.md#archive-authentication) enabled, and does not hash or open the database. Use verify before relying on a bundle. [Manifest reader](../../src/bundles.ts)
 
 ## User flow
 
@@ -30,8 +30,8 @@ flowchart TD
     C --> D{"Root exists and is readable?"}
     D -->|No| E["Report directory error"]
     D -->|Yes| F{"Published summaries readable?"}
-    F -->|No| E
-    F -->|Yes| G["Print READY names oldest first; none if empty"]
+    F -->|No| I["See E_BACKUP_INVALID identifying the malformed publication"]
+    F -->|Yes| G["Print READY names in ascending name order; none if empty"]
 ```
 
 ## Code flow
@@ -46,14 +46,17 @@ flowchart TD
     S["Host calls BackupArchive.list with its instance directory"] --> D
     D --> E["listBundleDirectoryNames checks root, then filters and sorts real bundle dirs"]
     E -->|Missing or unreadable root| R["Propagate directory failure to caller"]
-    E --> F["READY marker filter"]
+    E --> T
+    F["READY marker filter"]
     F -->|READY absent| X["Skip entry"]
-    F -->|READY present| G["readManifest validates marker, manifest and createdAt"]
+    F -->|READY present| G["readManifest validates marker, manifest and createdAt without authenticity"]
     G -->|Success| H["Collect BundleSummary"]
     G -->|READY or previously present manifest vanished| X
     G -->|Other manifest failure| I["Throw E_BACKUP_INVALID"]
-    H --> J["Return summaries after the full scan"]
-    X --> J
+    H --> T{"More candidates?"}
+    X --> T
+    T -->|Yes| F
+    T -->|No| J["Return summaries after the full scan"]
     J -->|Ace| K["Print names"]
     J -->|API| L["Return BundleSummary array to host"]
 ```

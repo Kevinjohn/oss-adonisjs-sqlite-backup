@@ -16,7 +16,7 @@ As a host operator, I want to retain the newest verified recovery points and rem
 | `--keep` | Number flag | Optional; defaults to configured `keep` (default 7); must be integer at least 1 |
 
 - Prune classifies every matching directory under the archive lock before removing anything. A directory with no READY marker is unfinished. A malformed READY marker, including a dangling symlink, marks an invalid publication.
-- A regular READY marker leads to [format-1 bundle verification](../verify-bundle/us-op-03-verify-bundle.md). A damaged publication stays in place, is excluded from `keep`, and is reported in `failed`. An unexpected operational error, such as a manifest read or SQLite I/O failure, aborts before any removal, including unfinished directories.
+- A regular READY marker leads to [format-1 bundle verification](../verify-bundle/us-op-03-verify-bundle.md). With unreleased [Archive authentication](../REFERENCE.md#archive-authentication) enabled, verification includes the manifest signature. Recognized content and signature failures, including missing or invalid signatures, go into `failed`. Prune leaves those publications in place and excludes them from `keep`. An unrecognized operational error, such as an underlying manifest or signature filesystem error or SQLite I/O failure, aborts before any removal, including unfinished directories.
 - Prune keeps the newest `keep` verified bundles and attempts to remove every older verified bundle and every matching unfinished directory in the scan. One run can remove more than `keep` entries.
 - For a READY bundle it removes READY first, syncs the bundle directory, then removes the directory. With trusted archive parents and cooperating writers, interruption after unpublication leaves an unfinished bundle; a failed unlink or sync is reported as a per-item failure.
 - It touches only directories matching the bundle naming pattern. Ace warns about invalid publications and removal failures and exits nonzero when either occurs.
@@ -30,12 +30,12 @@ As a host operator, I want to retain the newest verified recovery points and rem
 ```mermaid
 flowchart TD
     A["Operator runs db:backup prune"] --> B["Choose keep count or configured default"]
-    B --> C{"Valid keep count and lock acquired?"}
+    B --> C{"Valid keep count, safe existing root and lock acquired?"}
     C -->|No| D["Report refusal or lock error"]
-    C -->|Yes| V["Classify and verify every candidate before deleting"]
+    C -->|Yes| V["Classify candidates and check published bundles under the configured verification policy"]
     V -->|Unexpected operational failure| X1["Report error and leave all directories in place"]
     V -->|Scan complete| K["Keep invalid publications in place and reserve slots for the newest verified bundles"]
-    K --> E["Remove older verified bundles and unfinished directories"]
+    K --> E["Attempt each older verified removal, then each unfinished removal; record failures and continue"]
     E --> S{"Archive sync and lock release succeed?"}
     S -->|No| X["Report finalisation error and observed progress; exit nonzero"]
     S -->|Yes| F{"Any invalid bundle or removal failure?"}
@@ -49,17 +49,20 @@ Scope: prune through locked directory selection and unpublication/removal.
 
 ```mermaid
 flowchart TD
-    A["DbBackup.run validates any explicit keep flag"] --> B["SqliteBackup.prune({keep})"]
-    B --> B1["Resolve configured root; refuse if it contains resolvable live path"]
-    B1 --> C["pruneBundles"]
-    S0["Host supplies keep and optional lock timeout to BackupArchive.prune"] --> C
+    A["DbBackup.run validates any explicit keep flag"] -->|Valid or omitted| B["SqliteBackup.prune({keep})"]
+    A -->|Invalid| X0["Report refusal before scanning or removing bundles"]
+    B --> B1["Resolve configured root; refuse if it contains resolvable live path; pass configured authenticity"]
+    B1 -->|Refused| X0
+    B1 -->|Accepted| C["pruneBundles"]
+    S0["BackupArchive.prune passes keep, lock timeout, instance directory and authenticity"] --> C
     C --> D["Validate keep, assertDirectory, acquireLock"]
-    D --> E["listBundleDirectoryNames in name order"]
+    D -->|Invalid keep, unsafe or missing root, or lock failure| X0
+    D -->|Lock acquired| E["listBundleDirectoryNames in name order"]
     E --> L{"Inspect next READY marker with lstatSync"}
     L -->|Missing| U["Track unfinished"]
     L -->|Malformed| N["Record in failed and preserve"]
-    L -->|Regular file| V["checkBundleForRetention validates format-1 content"]
-    V -->|Damaged| N
+    L -->|Regular file| V["checkBundleForRetention authenticates manifest when configured and validates format-1 content"]
+    V -->|Recognized content or authentication failure| N
     V -->|Verified| W["Track verified"]
     U --> L
     N --> L
@@ -68,13 +71,16 @@ flowchart TD
     E -->|Unexpected scan error| I
     L -->|Unexpected marker error| I
     V -->|Unexpected operational error| I
-    F --> G{"Entry has READY?"}
-    G -->|Yes| G1["unlink READY and syncPath bundle"]
-    G -->|No| G2["rmSync directory"]
-    G1 --> G2
-    G2 --> H["Collect removed or abandoned results and per-item failures"]
-    G1 -->|Failure| H
-    H --> S["Sync archive if any removals"]
+    F --> G{"Next removal?"}
+    G -->|Older verified entry| G1["Call remove(name, result.removed)"]
+    G -->|Older verified exhausted; next unfinished entry| G2["Call remove(name, result.abandoned)"]
+    G1 --> H["If READY exists, unlink it and sync bundle; then rmSync directory"]
+    G2 --> H
+    H -->|Success| HR["Push name into the supplied result list"]
+    HR --> G
+    H -->|Failure| Y["Record in failed and continue"]
+    Y --> G
+    G -->|Both loops complete| S["Sync archive if any removals"]
     S --> I["Attempt lock release"]
     I -->|Fatal error| X["Throw with progress or cleanup diagnostics where applicable"]
     I -->|No fatal error| J["Return PruneResult"]

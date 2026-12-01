@@ -14,16 +14,17 @@ As a host operator, I want to stage and verify a selected bundle at a new path s
 | Option        | Control     | Required/default/conditions                                                      |
 | ------------- | ----------- | -------------------------------------------------------------------------------- |
 | `--target`    | String flag | Required path; target file and sidecars must not exist; parent folder must exist |
-| `--bundle`    | String flag | Optional named READY bundle; newest READY otherwise                              |
+| `--bundle`    | String flag | Optional named READY bundle; newest READY by name otherwise                      |
 | `--directory` | String flag | Optional read-only backup root override; configured directory otherwise          |
 
 - The service resolves the live path from Lucid. Standalone callers supply the live database path for the target safety check and use the archive instance’s directory. Both methods return `{ bundle, target }` on success.
 - The operation refuses a backup root, including a `--directory` override, that is writable by group or others (`E_BACKUP_UNSAFE`), the live database and its `-wal`, `-shm` or `-journal` sidecars, an existing target/sidecar (including dangling symlink), missing folder, or target inside backup root.
-- It copies exclusively to the target, sets mode `0600`, and rechecks size, SHA-256, integrity, foreign keys and migration journal against the bundle manifest. On failure in the post-copy validation and sync block it attempts to remove only its own staged file. If removal fails, the original exception carries `cleanupError` and the owned file can remain; inspect and remove that owned staged target before retrying, never an unrelated existing target or the live database.
+- With unreleased [Archive authentication](../REFERENCE.md#archive-authentication) enabled, a missing or invalid signature fails with `E_BACKUP_INVALID` before any target file is copied. An explicit root override retains the app’s configured key.
+- It copies exclusively to the target, sets mode `0600`, and rechecks size, SHA-256, integrity, foreign keys and migration journal against the bundle manifest. If chmod, validation or sync fails before return it attempts to remove only its own staged file. If removal fails, the original exception carries `cleanupError` and the owned file can remain; inspect and remove that owned staged target before retrying, never an unrelated existing target or the live database.
 - A copy error is classified and rethrown without entering the post-copy cleanup block. Identity capture and path resolution after the copy also precede that block. Inspect the chosen target before retrying because a partial or unverified file may remain.
 - If the process is interrupted after creating the target but before return, a partial or unverified target may remain. Its presence does not prove verification completed; inspect the target and establish that it is the file from this attempt before removing it; do not remove a replacement owned by another process. Retry refuses an existing target.
 - Success stops at a verified copy. It never replaces the live database or changes Lucid configuration. Stopping the app, switching paths, restarting and checking data remain operator decisions; retain the old file until satisfied.
-- Operation is lock-free; a concurrently pruned source may fail verification.
+- Default selection chooses the newest READY bundle by name before validation. A selection or manifest refusal happens before copying, with no fallback to older bundles. Use `--bundle` to choose the intended recovery point. The operation is lock-free; a concurrently pruned source may fail verification.
 
 - Restore requires a regular marker and manifest and rejects a symbolic link or other non-regular database member before copying. The staged file passes byte, SQLite and optional migration checks before its file and parent directory are synced. [Restore implementation](../../src/restore.ts), [regular-file regressions](../../tests/verify_restore.spec.ts)
 
@@ -31,16 +32,17 @@ As a host operator, I want to stage and verify a selected bundle at a new path s
 
 ```mermaid
 flowchart TD
-    A["Operator selects a bundle and new target path"] --> B{"Backup root not group/other-writable, target safe and absent?"}
+    A["Operator chooses a new target and optionally names the intended bundle"] --> B{"Backup root not group/other-writable, target safe and absent?"}
     B -->|No| C["Refuse before replacing any file"]
-    B -->|Yes| S{"Selected bundle and manifest readable?"}
+    B -->|Yes| B1["Select named bundle or newest READY by name"]
+    B1 --> S{"Selected bundle readable and manifest valid under configured policy?"}
     S -->|No| C
     S -->|Yes| D["Copy bundle to staged target"]
     D -->|Copy fails| CF["Report error; inspect the chosen target for a partial or unverified file before retry"]
     D -->|Copy succeeds| ID["Capture staged identity and resolve target path"]
     ID -->|Failure| CF
-    ID -->|Success| E["Verify staged copy against manifest"]
-    E --> F{"Copy verifies?"}
+    ID -->|Success| E["Set mode 0600, verify staged copy and sync it and its parent"]
+    E --> F{"All final steps succeed?"}
     F -->|No| G["Report failure; attempt owned staged-file cleanup"]
     G --> J{"Cleanup failed?"}
     J -->|Yes| K["Establish ownership before removing a staged file; then retry"]
@@ -56,13 +58,16 @@ Scope: prepare-only copy through verification; host-controlled cutover is outsid
 ```mermaid
 flowchart TD
     A["DbBackup.run restore-prepare case"] --> B["Require target and call SqliteBackup.prepareRestore"]
-    B --> B0["Service resolves archive and configured live source"]
-    S0["Host supplies target and livePath to BackupArchive.prepareRestore"] --> B1
+    B --> B0["Service resolves archive and configured live source; passes configured authenticity"]
+    S0["BackupArchive.prepareRestore passes target, livePath, instance directory and authenticity"] --> B1
     B0 --> B1["prepareRestore resolves target; reject trailing slash or driver-reinterpreted filename"]
     B1 --> C["resolve paths; assertDirectory(root, { requirePrivateRoot: true }) refuses a group/other-writable root with E_BACKUP_UNSAFE"]
     C --> D["Reject live/sidecar, existing target, missing parent or backup-root target"]
-    D --> E["requireSelectedBundle and readManifest"]
-    E --> F["Check source is regular; copyFileSync with COPYFILE_EXCL"]
+    D --> SEL["requireSelectedBundle by name or newest READY by name"]
+    SEL -->|Selection refused| X0["Throw before copying to target"]
+    SEL -->|Selected| E["readManifest; authenticate when configured"]
+    E -->|Invalid or missing marker, manifest or required signature| X0
+    E -->|Passes| F["Check source is regular; copyFileSync with COPYFILE_EXCL"]
     F -->|Copy fails| X["Classify existing target, pruned or missing database; otherwise preserve error; no post-copy cleanup"]
     F -->|Copy succeeds| G1["Capture staged identity and resolved path"]
     G1 -->|Capture or resolution fails| X1["Throw before post-copy cleanup; target may remain"]
