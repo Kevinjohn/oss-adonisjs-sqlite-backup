@@ -33,7 +33,9 @@ export interface DirectoryLock {
    * ```ts
    * lock.release()
    * ```
-   * @throws AggregateError when rollback throws a non-Error value and closing the handle also fails.
+   * @throws AggregateError propagated from rollback or close, or created when both fail and
+   * rollback throws an aggregate, a non-Error value, or an Error that cannot carry the close
+   * failure, such as a frozen Error.
    */
   release(): void
 }

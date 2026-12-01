@@ -59,14 +59,15 @@ export function assertLockTimeout(timeoutMs: number): void {
 }
 
 /**
- * @throws AggregateError when acquisition and close both fail and the acquisition error cannot
- * carry the close failure.
+ * @throws AggregateError propagated from acquisition or close, or created when both fail and
+ * the acquisition error is already an aggregate or cannot carry the close failure.
  */
 function acquireNativeLock(path: string, timeoutMs: number): NativeDatabase {
   let handle: NativeDatabase
   try {
     handle = openDatabase(path, { timeout: timeoutMs })
   } catch (cause) {
+    if (cause instanceof AggregateError) throw cause
     throw new E_BACKUP_UNSAFE(`cannot open lock file ${path}`, { cause })
   }
   try {
@@ -78,6 +79,7 @@ function acquireNativeLock(path: string, timeoutMs: number): NativeDatabase {
     } catch (closeError) {
       if (
         error instanceof Error &&
+        !(error instanceof AggregateError) &&
         Object.isExtensible(error) &&
         !Object.hasOwn(error, 'resourceCleanupErrors')
       ) {
@@ -136,6 +138,7 @@ export function acquireLock(directory: string, timeoutMs = 0): DirectoryLock {
   return acquireLockAttempt(directory, timeoutMs, false)
 }
 
+/** @throws AggregateError propagated from native lock acquisition. */
 function acquireLockAttempt(
   directory: string,
   timeoutMs: number,
@@ -156,7 +159,12 @@ function acquireLockAttempt(
   try {
     handle = acquireNativeLock(path, timeoutMs)
   } catch (error) {
-    if (error instanceof Error && 'resourceCleanupErrors' in error) throw error
+    if (
+      error instanceof Error &&
+      (error instanceof AggregateError || 'resourceCleanupErrors' in error)
+    ) {
+      throw error
+    }
     const code = (error as { code?: string } | null | undefined)?.code
     if (code === 'SQLITE_BUSY') {
       throw new E_BACKUP_LOCKED(`backup directory ${directory} is locked`, {
@@ -179,6 +187,10 @@ function acquireLockAttempt(
     reference: LocalLockRegistry.register(path, handle),
   }
   return {
+    /**
+     * @throws AggregateError propagated from rollback or close, or created when both fail and
+     * the rollback error is already an aggregate or cannot carry the close failure.
+     */
     release() {
       if (state.phase === 'released') return
       let rollbackFailure: { error: unknown } | undefined
@@ -200,6 +212,7 @@ function acquireLockAttempt(
         const rollbackError = rollbackFailure.error
         if (
           rollbackError instanceof Error &&
+          !(rollbackError instanceof AggregateError) &&
           Object.isExtensible(rollbackError) &&
           !Object.hasOwn(rollbackError, 'resourceCleanupErrors')
         ) {

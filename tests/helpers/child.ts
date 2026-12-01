@@ -9,6 +9,7 @@
  */
 import { strict as assert } from 'node:assert'
 import { statSync } from 'node:fs'
+import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { Worker } from 'node:worker_threads'
 import { prepareDirectory } from '../../src/directory.ts'
@@ -37,13 +38,27 @@ if (mode === 'lock') {
   setInterval(() => held, 1000)
   if (arg) setTimeout(() => process.exit(0), Number(arg))
 } else if (mode === 'abandoned-lock') {
-  const abandoned = new WeakRef(acquireLock(path))
-  assert.throws(() => acquireLock(path), E_BACKUP_LOCKED)
-  await nextTurn()
-  assert.ok(globalThis.gc)
-  globalThis.gc()
-  assert.equal(abandoned.deref(), undefined)
-  await nextTurn()
+  const lockPath = join(path, '.backup.lock')
+  const deleteEntry = Map.prototype.delete
+  let removed = false
+  // Observe deletion in this isolated process before reacquisition can overwrite the entry.
+  Map.prototype.delete = function (key: unknown) {
+    const deleted = deleteEntry.call(this, key)
+    if (key === lockPath && deleted) removed = true
+    return deleted
+  }
+  try {
+    const abandoned = new WeakRef(acquireLock(path))
+    assert.throws(() => acquireLock(path), E_BACKUP_LOCKED)
+    await nextTurn()
+    assert.ok(globalThis.gc)
+    globalThis.gc()
+    assert.equal(abandoned.deref(), undefined)
+    await nextTurn()
+    assert.equal(removed, true, 'the abandoned registration was deleted')
+  } finally {
+    Map.prototype.delete = deleteEntry
+  }
   acquireLock(path).release()
   process.send!('ready')
   process.disconnect()
