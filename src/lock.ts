@@ -59,7 +59,7 @@ export function assertLockTimeout(timeoutMs: number): void {
 }
 
 /**
- * @throws AggregateError propagated from acquisition or close, or created when both fail and
+ * @throws AggregateError propagated from acquisition, or created when acquisition and close fail and
  * the acquisition error is already an aggregate or cannot carry the close failure.
  */
 function acquireNativeLock(path: string, timeoutMs: number): NativeDatabase {
