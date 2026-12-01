@@ -19,7 +19,7 @@ As a host operator, I want to list READY bundles so that I can see available rec
 - An existing empty directory prints no bundle names; a missing directory fails. A concurrently removed publication is skipped; a malformed publication with READY still present fails with `E_BACKUP_INVALID` and identifies the bundle.
 - Listing is lock-free and does not alter bundles. The override also works when configured operations are disabled. The standalone method uses the archive instance’s directory.
 
-- The service and the standalone archive return summaries with name, path and creation time. Ace prints names. Listing requires a regular READY marker and a regular manifest with a canonical UTC timestamp, and uses publication metadata only. It reads no signature, even with unreleased [Archive authentication](../REFERENCE.md#archive-authentication) enabled, and does not hash or open the database. Use verify before relying on a bundle. [Manifest reader](../../src/bundles.ts)
+- The service and the standalone archive return summaries with name, path and creation time. Ace prints names. Listing requires a regular READY marker and a regular manifest with a canonical UTC timestamp, and uses publication metadata only. It reads no signature, even with [Archive authentication](../REFERENCE.md#archive-authentication) enabled, and does not hash or open the database. Use verify before relying on a bundle. [Manifest reader](../../src/bundles.ts)
 
 ## User flow
 
