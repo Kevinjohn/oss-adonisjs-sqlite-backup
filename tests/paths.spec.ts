@@ -2,7 +2,7 @@
  * Phase 7: `..` is resolved against the real folder on disk, as SQLite and the kernel do, never
  * collapsed as text before symlinks are followed.
  */
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 import {
   chmodSync,
   existsSync,

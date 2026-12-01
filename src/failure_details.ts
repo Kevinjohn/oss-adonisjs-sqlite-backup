@@ -1,43 +1,46 @@
-import { RuntimeException } from '@adonisjs/core/exceptions'
-import type { PruneProgress } from './types.ts'
+import type { BackupFailureDetails, PruneProgress } from './types.ts'
 
-type CleanupDetails = {
-  readonly cleanupError?: unknown
-  readonly resourceCleanupErrors?: readonly unknown[]
-}
-
-/** Diagnostics observed while finishing a failed backup operation. */
-export type BackupFailureDetails = CleanupDetails & {
-  readonly pruneProgress?: PruneProgress
-}
+type CleanupDetails = Pick<BackupFailureDetails, 'cleanupError' | 'resourceCleanupErrors'>
 
 export class BackupFailureRegistry {
-  static readonly #details = new WeakMap<Error, BackupFailureDetails>()
+  static readonly #details = new WeakMap<object, BackupFailureDetails>()
 
   static get(error: unknown): BackupFailureDetails | undefined {
-    return error instanceof Error ? this.#details.get(error) : undefined
+    return error !== null && (typeof error === 'object' || typeof error === 'function')
+      ? this.#details.get(error)
+      : undefined
   }
 
-  /** Construct an aggregate without editing the primary or any incoming aggregate. */
+  /** Construct an aggregate without editing or reading properties of the failures. */
   static combine(
     failures: readonly [unknown, ...unknown[]],
     description: string,
     details: CleanupDetails
   ): AggregateError {
     const [primary] = failures
-    const message =
-      primary instanceof Error && !(primary instanceof AggregateError)
-        ? primary.message
-        : description
-    const error = Object.assign(new AggregateError(failures, message, { cause: primary }), details)
-    this.#details.set(error, details)
+    const error = new AggregateError(failures, description, { cause: primary })
+    const { resourceCleanupErrors } = details
+    this.#details.set(
+      error,
+      Object.freeze({
+        ...details,
+        primaryFailure: Object.freeze({ error: primary }),
+        ...(resourceCleanupErrors
+          ? { resourceCleanupErrors: Object.freeze([...resourceCleanupErrors]) }
+          : {}),
+      })
+    )
     return error
   }
 
-  static withPruneProgress(error: unknown, pruneProgress: PruneProgress): Error {
-    const failure =
-      error instanceof Error ? error : new RuntimeException(String(error), { cause: error })
-    this.#details.set(failure, { ...this.get(failure), pruneProgress })
-    return failure
+  static withPruneProgress(error: Error, progress: PruneProgress): Error {
+    const pruneProgress = Object.freeze({
+      removed: Object.freeze([...progress.removed]),
+      abandoned: Object.freeze([...progress.abandoned]),
+      failed: Object.freeze(progress.failed.map((item) => Object.freeze({ ...item }))),
+      archiveSyncFailed: progress.archiveSyncFailed,
+    })
+    this.#details.set(error, Object.freeze({ ...this.get(error), pruneProgress }))
+    return error
   }
 }

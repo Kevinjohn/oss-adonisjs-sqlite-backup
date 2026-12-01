@@ -1,4 +1,4 @@
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 import {
   chmodSync,
   existsSync,

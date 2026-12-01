@@ -1,9 +1,20 @@
-import { BackupFailureRegistry, type BackupFailureDetails } from './failure_details.ts'
+import { BackupFailureRegistry } from './failure_details.ts'
+import type { BackupFailureDetails } from './types.ts'
 
-/** Details from the backup operation that threw an error. */
+/**
+ * Details from the backup operation that threw an error.
+ *
+ * @example
+ * ```ts
+ * import { errors } from '@kevinjohn/adonisjs-sqlite-backup'
+ *
+ * const details = errors.BackupErrorDetails.get(error)
+ * ```
+ */
 export class BackupErrorDetails {
   /**
-   * Read cleanup failures and observed pruning progress while preserving the original error.
+   * Read immutable diagnostic collections while preserving the original error. If pruning
+   * records progress on the same error object again, this method returns the latest snapshot.
    *
    * @example
    * ```ts

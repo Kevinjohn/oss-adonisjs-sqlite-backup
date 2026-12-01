@@ -1,15 +1,17 @@
 import { lstatSync, rmSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
+import { isNativeError } from 'node:util/types'
 import { assertDirectory } from './directory.ts'
 import { checkBundleForRetention, listBundleDirectoryNames } from './bundles.ts'
 import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
 import { resolveFilesystemPath } from './paths.ts'
+import { E_BACKUP_PRUNE_FAILURE } from './errors.ts'
 import { syncPath } from './fs.ts'
 import { BackupFailureRegistry } from './failure_details.ts'
 import { InternalHooks } from './internal_hooks.ts'
 import { acquireLock } from './lock.ts'
 import { READY } from './names.ts'
-import type { ArchiveAuthenticity, PruneResult } from './types.ts'
+import type { ArchiveAuthenticity, PruneProgress, PruneResult } from './types.ts'
 
 type PruneMutation = { phase: 'unchanged' } | { phase: 'needs_sync' }
 
@@ -24,6 +26,11 @@ function removeBundleEntry(work: () => void, name: string, result: PruneResult):
     result.failed.push({ name, reason: String(error) })
     return false
   }
+}
+
+function withPruneProgress(error: unknown, progress: PruneProgress): Error {
+  const failure = isNativeError(error) ? error : new E_BACKUP_PRUNE_FAILURE({ cause: error })
+  return BackupFailureRegistry.withPruneProgress(failure, progress)
 }
 
 export function pruneKeepProblem(keep: number): string | undefined {
@@ -125,7 +132,7 @@ export function pruneBundles(input: {
     lock.release()
   } catch (error) {
     if (failure) cleanupErrors.push(error)
-    else throw BackupFailureRegistry.withPruneProgress(error, { ...result, archiveSyncFailed })
+    else throw withPruneProgress(error, { ...result, archiveSyncFailed })
   }
   if (!failure) return result
 
@@ -135,6 +142,6 @@ export function pruneBundles(input: {
       })
     : failure.error
   throw archive.mutation.phase === 'needs_sync'
-    ? BackupFailureRegistry.withPruneProgress(error, { ...result, archiveSyncFailed })
+    ? withPruneProgress(error, { ...result, archiveSyncFailed })
     : error
 }

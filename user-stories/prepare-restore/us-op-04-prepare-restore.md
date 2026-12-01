@@ -20,7 +20,7 @@ As a host operator, I want to stage and verify a selected bundle at a new path s
 - The service resolves the live path from Lucid. Standalone callers supply the live database path for the target safety check and use the archive instance’s directory. Both methods return `{ bundle, target }` on success.
 - The operation refuses a backup root, including a `--directory` override, that is writable by group or others (`E_BACKUP_UNSAFE`), the live database and its `-wal`, `-shm` or `-journal` sidecars, an existing target/sidecar (including dangling symlink), missing folder, or target inside backup root.
 - With [Archive authentication](../REFERENCE.md#archive-authentication) enabled, a missing or invalid signature fails with `E_BACKUP_INVALID` before any target file is copied. An explicit root override retains the app’s configured key.
-- It copies exclusively to the target, sets mode `0600`, and rechecks size, SHA-256, integrity, foreign keys and migration journal against the bundle manifest. If chmod, validation or sync fails before return it attempts to remove only its own staged file. If removal fails, the original exception carries `cleanupError` and the owned file can remain; inspect and remove that owned staged target before retrying, never an unrelated existing target or the live database.
+- It copies exclusively to the target, sets mode `0600`, and rechecks size, SHA-256, integrity, foreign keys and migration journal against the bundle manifest. If chmod, validation or sync fails before return it attempts to remove only its own staged file. If removal also fails, a native `AggregateError` holds the staging failure first and the removal failure second, with the staging failure as its `cause`. Find the removal failure in `errors.BackupErrorDetails.get(error)?.cleanupError`. The owned file can remain. Confirm it belongs to this attempt before removing it and retrying.
 - A copy error is classified and rethrown without entering the post-copy cleanup block. Identity capture and path resolution after the copy also precede that block. Inspect the chosen target before retrying because a partial or unverified file may remain.
 - If the process is interrupted after creating the target but before return, a partial or unverified target may remain. Its presence does not prove verification completed; inspect the target and establish that it is the file from this attempt before removing it; do not remove a replacement owned by another process. Retry refuses an existing target.
 - Success stops at a verified copy. It never replaces the live database or changes Lucid configuration. Stopping the app, switching paths, restarting and checking data remain operator decisions; retain the old file until satisfied.
@@ -74,7 +74,7 @@ flowchart TD
     G1 --> H{"Target stayed at intended path?"}
     H -->|No| I["Attempt removal only where matchesCreatedRestoreFile(path) confirms ownership"]
     I --> K{"Removal throws?"}
-    K -->|Yes| L["Attach cleanupError to original Error; throw original failure"]
+    K -->|Yes| L["Throw AggregateError with staging failure first and removal failure second; expose typed cleanup details"]
     K -->|No| M["Throw original failure"]
     H -->|Yes| G["chmod 0600, assertMatchesManifest, sync target and parent"]
     G -->|Failure| I

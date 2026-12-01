@@ -122,6 +122,11 @@ test.group('config and source resolution', () => {
         new errors.E_BACKUP_OPERATOR_CLEANUP('barbara', ['write'], { cause }),
         'Operator connection barbara pool cleanup incomplete: write',
       ],
+      [
+        'E_BACKUP_PRUNE_FAILURE',
+        new errors.E_BACKUP_PRUNE_FAILURE({ cause }),
+        'pruning failed with a non-Error value',
+      ],
       ['E_BACKUP_SOURCE', new errors.E_BACKUP_SOURCE(detail, { cause }), detail],
       ['E_BACKUP_INVALID', new errors.E_BACKUP_INVALID(detail, { cause }), detail],
       ['E_BACKUP_WRITE', new errors.E_BACKUP_WRITE(detail, { cause }), detail],

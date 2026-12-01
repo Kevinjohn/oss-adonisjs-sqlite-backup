@@ -2,7 +2,7 @@
  * Independent review findings (F1-F11) and rules the review found untested (M1-M16).
  * Each test names the finding or mutation it pins.
  */
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,

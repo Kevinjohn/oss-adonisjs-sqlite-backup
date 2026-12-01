@@ -19,6 +19,7 @@ export interface NativeDatabase {
 export type BackupErrorCode =
   | 'E_BACKUP_LOCKED'
   | 'E_BACKUP_OPERATOR_CLEANUP'
+  | 'E_BACKUP_PRUNE_FAILURE'
   | 'E_BACKUP_SOURCE'
   | 'E_BACKUP_INVALID'
   | 'E_BACKUP_WRITE'
@@ -149,7 +150,19 @@ export interface PruneResult {
 }
 
 /** Observations available as `errors.BackupErrorDetails.get(error)?.pruneProgress`. */
-export interface PruneProgress extends PruneResult {
+export interface PruneProgress {
+  readonly removed: readonly string[]
+  readonly abandoned: readonly string[]
+  readonly failed: readonly Readonly<PruneResult['failed'][number]>[]
   /** The final archive sync failed, so removal durability is unconfirmed. */
-  archiveSyncFailed: boolean
+  readonly archiveSyncFailed: boolean
+}
+
+/** Diagnostics observed while finishing a failed backup operation. */
+export interface BackupFailureDetails {
+  /** The first thrown value in a package-created compound failure. */
+  readonly primaryFailure?: { readonly error: unknown }
+  readonly cleanupError?: unknown
+  readonly resourceCleanupErrors?: readonly unknown[]
+  readonly pruneProgress?: PruneProgress
 }

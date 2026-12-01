@@ -1,5 +1,5 @@
 import { prepared } from './helpers.ts'
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 // @ts-expect-error better-sqlite3 does not publish declarations
 import Database from 'better-sqlite3'
 import fs, {
@@ -17,7 +17,7 @@ import { performance } from 'node:perf_hooks'
 import { mock } from 'node:test'
 import { createBundle, listBundles, verifyBundle } from '../src/bundles.ts'
 import { defineConfig } from '../src/define_config.ts'
-import { BackupErrorDetails } from '../src/errors.ts'
+import { BackupErrorDetails, E_BACKUP_PRUNE_FAILURE } from '../src/errors.ts'
 import { InternalHooks } from '../src/internal_hooks.ts'
 import { acquireLock } from '../src/lock.ts'
 import { pruneBundles } from '../src/prune.ts'
@@ -378,6 +378,49 @@ test.group('pruneBundles', (group) => {
       archiveSyncFailed: false,
     })
     assert.isFalse(existsSync(join(directory, oldest!, 'READY')))
+    const previous = BackupErrorDetails.get(failure)?.pruneProgress
+    failureHook[Symbol.dispose]()
+    const restoreSync = failDirectorySync(directory, primary)
+    try {
+      assert.throws(() => pruneBundles({ directory, keep: 1 }), AggregateError)
+    } finally {
+      restoreSync()
+    }
+    assert.deepEqual(previous?.abandoned, [])
+    assert.deepEqual(BackupErrorDetails.get(primary)?.pruneProgress?.abandoned, [oldest])
+    assert.isTrue(BackupErrorDetails.get(primary)?.pruneProgress?.archiveSyncFailed)
+    acquireLock(directory).release()
+  })
+
+  test('reports a non-error prune failure with progress without coercing the thrown value', async ({
+    assert,
+  }) => {
+    const [oldest] = await createMany(2)
+    const primary = {
+      [Symbol.toPrimitive]() {
+        throw new Error('Victor Stone failure was coerced')
+      },
+    }
+    using hooks = new InternalHooks()
+    hooks.onStep((step) => {
+      if (step === 'prune:unpublished') throw primary
+    })
+
+    let failure: unknown
+    try {
+      pruneBundles({ directory, keep: 1 })
+    } catch (error) {
+      failure = error
+    }
+    assert.instanceOf(failure, E_BACKUP_PRUNE_FAILURE)
+    assert.strictEqual((failure as Error).cause, primary)
+    assert.deepEqual(BackupErrorDetails.get(failure)?.pruneProgress, {
+      removed: [],
+      abandoned: [],
+      failed: [],
+      archiveSyncFailed: false,
+    })
+    assert.isFalse(existsSync(join(directory, oldest!, 'READY')))
     acquireLock(directory).release()
   })
 
@@ -396,12 +439,21 @@ test.group('pruneBundles', (group) => {
     const frozenRollbackError = Object.freeze(new Error('lock rollback failed'))
     const { failure } = pruneWithFailures(undefined, frozenRollbackError)
     assert.strictEqual(failure, frozenRollbackError)
-    assert.deepEqual(BackupErrorDetails.get(failure)?.pruneProgress, {
+    const details = BackupErrorDetails.get(failure)
+    const progress = details?.pruneProgress
+    assert.deepEqual(progress, {
       removed: [oldest],
       abandoned: [abandoned],
       failed: [{ name: interrupted, reason: 'Error: remove failed' }],
       archiveSyncFailed: false,
     })
+    assert.isTrue(Object.isFrozen(details))
+    assert.isTrue(Object.isFrozen(progress))
+    assert.isTrue(Object.isFrozen(progress?.removed))
+    assert.isTrue(Object.isFrozen(progress?.abandoned))
+    assert.isTrue(Object.isFrozen(progress?.failed))
+    assert.isTrue(Object.isFrozen(progress?.failed[0]))
+    assert.isFalse(Reflect.set(progress!.failed[0], 'reason', 'altered'))
     assert.isFalse(existsSync(join(directory, oldest!)))
     assert.isTrue(existsSync(join(directory, newest!)))
     assert.isFalse(existsSync(join(directory, abandoned)))

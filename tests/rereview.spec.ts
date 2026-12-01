@@ -2,7 +2,7 @@ import { readBackupErrorCode, prepared } from './helpers.ts'
 /**
  * Re-review findings (phase 6). Each test names the finding or mutation it pins.
  */
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 import {
   chmodSync,
   existsSync,

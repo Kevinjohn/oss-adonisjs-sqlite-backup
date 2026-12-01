@@ -1,6 +1,6 @@
 import { BACKUP_ERROR_CODES, errors } from '../index.ts'
 import { prepared } from './helpers.ts'
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 import fs, {
   chmodSync,
   copyFileSync,

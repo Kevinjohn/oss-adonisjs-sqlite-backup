@@ -2,7 +2,7 @@
  * In-app integration: a booted AdonisJS app with Lucid and this provider, driving the real
  * `db:backup` command through the ace kernel while Lucid keeps writing on its own connection.
  */
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 // @ts-expect-error better-sqlite3 does not publish declarations
 import Database from 'better-sqlite3'
 import { generateKeyPairSync } from 'node:crypto'
@@ -844,6 +844,58 @@ test('command ignores unrelated properties on an incoming error', async ({ asser
     }
   }
 }).timeout(30_000)
+
+for (const placement of ['own', 'inherited', 'compound'] as const) {
+  test(`command ignores a foreign aggregate's ${placement} cause getter`, async ({ assert }) => {
+    const { root, cleanup } = createTemporaryRoot()
+    const { app, live } = await bootApp(root)
+    try {
+      openDatabase(live).close()
+      let causeReads = 0
+      class ForeignFailure extends AggregateError {
+        get cause() {
+          causeReads++
+          throw new Error('Zatanna cause getter was invoked')
+        }
+      }
+      const primary = new ForeignFailure([], 'Zatanna copy failure')
+      if (placement !== 'inherited') {
+        Object.defineProperty(
+          primary,
+          'cause',
+          Object.getOwnPropertyDescriptor(ForeignFailure.prototype, 'cause')!
+        )
+      }
+      using hooks = new InternalHooks()
+      hooks.onStep((step) => {
+        if (step === 'create:copied') throw primary
+        if (step === 'create:cleanup' && placement === 'compound') {
+          throw new Error('Zatanna cleanup failure')
+        }
+      })
+      const ace = await app.container.make('ace')
+      ace.ui.switchMode('raw')
+      const command = await ace.exec('db:backup', ['create'])
+
+      command.assertFailed()
+      if (placement === 'compound') {
+        assert.instanceOf(command.error, AggregateError)
+        assert.strictEqual((command.error as AggregateError).cause, primary)
+        command.assertLogMatches(/backup temp cleanup failed: Error: Zatanna cleanup failure/)
+      } else {
+        assert.strictEqual(command.error, primary)
+      }
+      assert.equal(causeReads, 0)
+      command.assertLogMatches(/Zatanna copy failure/)
+    } finally {
+      try {
+        await app.terminate()
+      } finally {
+        cleanup()
+      }
+    }
+  }).timeout(30_000)
+}
 
 test('command reports a falsy temporary cleanup failure', async () => {
   const { root, cleanup } = createTemporaryRoot()

@@ -90,7 +90,7 @@ test.group('Directory lock', () => {
       } catch (caught) {
         error = caught
       }
-      assert.match(String(error), /rollback failed/)
+      assert.match(String((error as AggregateError).cause), /rollback failed/)
       assert.match(
         String(BackupErrorDetails.get(error)?.resourceCleanupErrors?.[0]),
         /close failed/

@@ -80,15 +80,18 @@ the detached signature. `READY` is written last, so only a checked,
 published bundle is visible to readers. Create can still fail during subsequent sync,
 owned-source close or lock release.
 
-After the asynchronous create-lock acquisition succeeds, `createBundle()` calls `lock.release()` in `finally` on success,
-source refusal or operation failure, and closes only a source handle it opened itself. If the
-operation fails, it attempts to remove a bundle directory only after this call created it. Removal
-is best effort: the original failure is rethrown, with `cleanupError` attached when it is an
-`Error` and cleanup also fails. When a non-`Error` failure is accompanied by bundle or
-resource cleanup failure, the caller can receive an `AggregateError`. The Ace command reports the operation failure and any attached cleanup diagnostics, then exits
-nonzero. For an `AggregateError` it prints the aggregate message and includes its cause when present. A later `prune` removes unfinished bundles. Errors
-before lock acquisition have no acquired lock to release. Native close and lock-release failures can accompany the operation failure in `resourceCleanupErrors`. Finalization attempts owned-source close and lock release before handling a resource-cleanup-only failure. That later failure can trigger unpublication and removal of the owned bundle after the archive lock was released; this cleanup does not reacquire the lock. The caller still receives a failure if cleanup
-cannot remove READY and readers can still see the bundle.
+After acquiring the archive lock, `createBundle()` closes any source handle it opened. If creation
+or source close fails, it attempts to remove a bundle directory this call owns while still holding
+the lock. It unlinks READY and syncs the bundle directory before recursive removal. If READY cannot
+be removed, readers may still see the bundle. A later `prune` can remove an unfinished bundle.
+The function then attempts lock release. A release-only failure leaves the published bundle in place.
+
+A single failure is propagated. Multiple failures are reported in a native `AggregateError`.
+The original operation failure, or the first cleanup failure when creation succeeded, is first in
+`errors` and is also the `cause`. Later cleanup failures follow in observation order. Call
+`errors.BackupErrorDetails.get(error)` for typed bundle and native cleanup diagnostics. Ace reports
+the failure and its recorded diagnostics and exits nonzero. A failure before lock acquisition
+has no acquired lock to release.
 
 Implementation: [createBundle](../src/bundles.ts), [acquireLock](../src/lock.ts) and
 [DbBackup.run](../commands/db_backup.ts).

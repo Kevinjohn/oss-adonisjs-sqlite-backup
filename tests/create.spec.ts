@@ -2,7 +2,7 @@ import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
 import { prepared } from './helpers.ts'
 // @ts-expect-error better-sqlite3 does not publish declarations
 import Database from 'better-sqlite3'
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 import {
   chmodSync,
   existsSync,
@@ -246,7 +246,7 @@ test.group('createBundle', (group) => {
     const error = await createBundle({ livePath: live, directory }).catch(
       (caught: unknown) => caught
     )
-    assert.match(String(error), /post publication failure/)
+    assert.match(String((error as AggregateError).cause), /post publication failure/)
     assert.match(String(BackupErrorDetails.get(error)?.cleanupError), /recursive cleanup refused/)
     const bundles = readdirSync(directory).filter((name) => name.startsWith('bak-'))
     assert.lengthOf(bundles, 1)
@@ -278,7 +278,7 @@ test.group('createBundle', (group) => {
       const error = await createBundle({ livePath: live, directory }).catch(
         (caught: unknown) => caught
       )
-      assert.match(String(error), /copy interrupted/)
+      assert.match(String((error as AggregateError).cause), /copy interrupted/)
       assert.match(
         String(BackupErrorDetails.get(error)?.resourceCleanupErrors?.[0]),
         /source close failed/
@@ -315,7 +315,11 @@ test.group('createBundle', (group) => {
       )
       assert.instanceOf(failure, AggregateError)
       assert.deepEqual((failure as AggregateError).errors, [null, closeFailure])
-      assert.deepEqual(BackupErrorDetails.get(failure)?.resourceCleanupErrors, [closeFailure])
+      const details = BackupErrorDetails.get(failure)
+      assert.deepEqual(details?.resourceCleanupErrors, [closeFailure])
+      assert.isTrue(Object.isFrozen(details?.resourceCleanupErrors))
+      assert.isFalse(Reflect.set(details!.resourceCleanupErrors!, '0', null))
+      assert.isFalse(Object.hasOwn(failure as object, 'resourceCleanupErrors'))
       assert.deepEqual(listBundles(directory), [])
     } finally {
       prototype.close = originalClose
@@ -572,6 +576,44 @@ test.group('createBundle', (group) => {
     }
   })
 
+  test('keeps a clock failure with an unreadable message before source cleanup failure', async ({
+    assert,
+  }) => {
+    const livePath = join(root, 'raven.db')
+    makeLiveDatabase(livePath).close()
+    const directory = join(root, 'b')
+    const primary = new Error()
+    Object.defineProperty(primary, 'message', {
+      get() {
+        throw new Error('Raven message getter was invoked')
+      },
+    })
+    const closeFailure = new Error('Raven source close failed')
+    const prototype = Database.prototype as { close: (this: { name: string }) => void }
+    const originalClose = prototype.close
+    prototype.close = function () {
+      originalClose.call(this)
+      if (this.name === livePath) throw closeFailure
+    }
+    try {
+      const failure: unknown = await createBundle({
+        ...prepared({ livePath, directory }),
+        now: () => {
+          throw primary
+        },
+      }).catch((error: unknown) => error)
+      assert.instanceOf(failure, AggregateError)
+      const aggregate = failure as AggregateError
+      assert.strictEqual(aggregate.cause, primary)
+      assert.strictEqual(aggregate.errors[0], primary)
+      assert.strictEqual(aggregate.errors[1], closeFailure)
+      assert.deepEqual(listBundles(directory), [])
+      acquireLock(directory).release()
+    } finally {
+      prototype.close = originalClose
+    }
+  })
+
   test('a frozen create error preserves a failed bundle cleanup', async ({ assert }) => {
     const livePath = join(root, 'kate-kane.db')
     makeLiveDatabase(livePath).close()
@@ -608,7 +650,7 @@ test.group('createBundle', (group) => {
     )
     assert.instanceOf(failure, AggregateError)
     assert.deepEqual((failure as AggregateError).errors, [null, 0])
-    assert.isTrue(Object.hasOwn(failure as object, 'cleanupError'))
+    assert.isFalse(Object.hasOwn(failure as object, 'cleanupError'))
     assert.equal(BackupErrorDetails.get(failure)?.cleanupError, 0)
   })
 

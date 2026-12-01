@@ -12,10 +12,10 @@ As a host operator, I want to create a verified backup bundle from the configure
 ## Acceptance criteria
 
 - `DbBackup.run` checks the source/root layout before preparing the configured root and calls `SqliteBackup.create()`, which resolves the configured live path, selected migration table, lock timeout, WAL requirement and optional [Archive authentication](../REFERENCE.md#archive-authentication) policy. When configured, a matching signing key is required. A verification-only configuration raises `InvalidArgumentsException` before create acquires an archive lock.
-- `createBundle()` validates private directory/source layout and takes the cooperative `.backup.lock` for creation and publication. Resource-cleanup failure can trigger bundle cleanup after the lock-release attempt. It relies on trusted archive parents and cooperating writers. The online copy can run while the application writes through other connections. Create refuses an active transaction on the source handle it uses. A borrowed handle stays open afterward.
+- `createBundle()` validates private directory/source layout and takes the cooperative `.backup.lock` for creation and publication. Create attempts owned-source close and any failed-bundle cleanup before releasing the lock. A lock-release-only failure leaves the published bundle in place. It relies on trusted archive parents and cooperating writers. The online copy can run while the application writes through other connections. Create refuses an active transaction on the source handle it uses. A borrowed handle stays open afterward.
 - The copy is made using SQLite backup, journal and migration metadata are checked, `readDatabaseIntegrityProblem()` runs full integrity and foreign-key checks, and a read-only database file plus manifest are written before READY is durably written last. With authentication enabled, create writes `manifest.sig` for the exact manifest bytes before READY.
 - Verification uses package-opened SQLite connections. SQL functions, collations or extensions registered only on the application's connection are not registered on those handles. A schema that depends on them, such as an expression index using an application-registered function, may fail verification; create fails closed and does not publish the bundle. There is no connection initialiser hook.
-- The existing source journal mode is read, not changed. A non-WAL source produces a warning unless `requireWal` makes it a refusal. The backup copy is checkpointed and normalised to `journal_mode=DELETE`. A failed create cleans up its unfinished bundle where possible and exits nonzero. If cleanup fails, inspect the cleanup error and the archive before retrying. A bundle may remain visible if its READY marker could not be removed.
+- The existing source journal mode is read, not changed. A non-WAL source produces a warning unless `requireWal` makes it a refusal. The backup copy is checkpointed and normalised to `journal_mode=DELETE`. A failed create cleans up its owned bundle where possible and exits nonzero. If there are multiple failures, inspect the native `AggregateError` for the first failure and later cleanup failures in order. Call `errors.BackupErrorDetails.get(error)` for typed cleanup diagnostics. A bundle may remain visible if its READY marker could not be removed.
 - Create is refused with `E_BACKUP_LOCKED` when another run holds `.backup.lock` for longer than `lockTimeoutMs`, and with `E_BACKUP_UNSAFE` when the newest matching directory, including an unfinished bundle, is dated more than 24 hours after the clock; the operator fixes the clock or moves that bundle, then retries.
 - `create` uses only configured backup directory; `--directory` is invalid for this operation.
 
@@ -54,7 +54,7 @@ flowchart TD
 
 ## Code flow
 
-Scope: Ace create operation through publication, failure cleanup and lock release. Ace opens an owned SQLite source. [Programmatic callers](../integration/us-int-01-programmatic-backups.md#code-flow) may supply a borrowed handle. `assertDirectory`, `assertSafeLayout` and `acquireCreateLock` failures happen before the lock-owning `try/finally`, so a lock that was never acquired is not released.
+Scope: Ace create operation through publication, failure cleanup and lock release. Ace opens an owned SQLite source. [Programmatic callers](../integration/us-int-01-programmatic-backups.md#code-flow) may supply a borrowed handle. `assertDirectory`, `assertSafeLayout` and `acquireCreateLock` failures happen before the lock-owning phase and require no release.
 
 ```mermaid
 flowchart TD
@@ -82,7 +82,7 @@ flowchart TD
     M --> G["Remove copy sidecars; verify copied migration rows and readDatabaseIntegrityProblem"]
     G --> H["chmod 0400 and sync; hash file, validate metadata, write manifest and any signature, sync, then write READY and sync"]
     H --> I["Record result"]
-    K --> V["Catch: remove READY then owned bundle if created"]
+    K --> V["Record creation failure and any owned bundle path"]
     R --> V
     S -->|failure| V
     N -->|failure| V
@@ -90,13 +90,16 @@ flowchart TD
     M -->|failure| V
     G -->|failure| V
     H -->|failure| V
-    V --> U["Record primary error and any cleanupError; failed READY removal can leave the bundle visible"]
-    I --> T["Finally: attempt owned source close and lock.release independently"]
-    U --> T
-    T --> T1{"Primary or resource cleanup failure?"}
-    T1 -->|Primary failure| T2["Throw primary error with cleanup diagnostics, or AggregateError for a non-Error primary with cleanup failure"]
-    T1 -->|Cleanup only| T3["Attempt unpublication and owned bundle removal; throw failure and attach any cleanupError"]
-    T1 -->|Neither| T4["Return result"]
+    I --> T["Attempt owned-source close; record any failure"]
+    V --> T
+    T --> U{"Owned bundle and a failure so far?"}
+    U -->|Yes| P["Under the archive lock, remove READY, sync the bundle directory and attempt recursive removal"]
+    U -->|No| L1["Attempt lock release; record any failure"]
+    P --> L1
+    L1 --> F1{"How many failures?"}
+    F1 -->|One| F2["Throw the original failure"]
+    F1 -->|More than one| F3["Throw native AggregateError in observation order with typed cleanup details"]
+    F1 -->|None| F4["Return result"]
 ```
 
 **Code references:** [command](../../commands/db_backup.ts), [service](../../src/sqlite_backup.ts), [createBundle](../../src/bundles.ts), [durability tests](../../tests/durability.spec.ts).

@@ -1,5 +1,5 @@
 import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 import { generateKeyPairSync, verify } from 'node:crypto'
 import {
   chmodSync,

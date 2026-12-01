@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { RuntimeException } from '@adonisjs/core/exceptions'
 
 /**
@@ -24,25 +25,35 @@ export type HookStep =
 type StepHandler = (step: HookStep, detail: string) => void
 type DurabilityHandler = (event: 'sync' | 'write', path: string) => void
 type HookHandlers = { step?: StepHandler; durability?: DurabilityHandler }
-type HookScope = { state: 'active'; handlers: HookHandlers } | { state: 'disposed' }
+type HookScope =
+  { state: 'active'; handlers: HookHandlers; scopes: HookHandlers[] } | { state: 'disposed' }
 
 /** Temporary hook registrations; use `using` to remove them even when a test throws. */
 export class InternalHooks implements Disposable {
-  static readonly #scopes: HookHandlers[] = []
+  static readonly #scopes = new AsyncLocalStorage<HookHandlers[]>()
   #scope: HookScope
 
+  /** Run work with its own registrations across synchronous calls and awaits. */
+  static run<Result>(work: () => Result): Result {
+    return this.#scopes.run([], work)
+  }
+
   constructor() {
+    const scopes = InternalHooks.#scopes.getStore()
+    if (!scopes) {
+      throw new RuntimeException('Run SQLite backup test hooks within InternalHooks.run')
+    }
     const handlers = {}
-    this.#scope = { state: 'active', handlers }
-    InternalHooks.#scopes.push(handlers)
+    this.#scope = { state: 'active', handlers, scopes }
+    scopes.push(handlers)
   }
 
   static get step(): StepHandler | undefined {
-    return this.#scopes.findLast((scope) => scope.step !== undefined)?.step
+    return this.#scopes.getStore()?.findLast((scope) => scope.step !== undefined)?.step
   }
 
   static get durability(): DurabilityHandler | undefined {
-    return this.#scopes.findLast((scope) => scope.durability !== undefined)?.durability
+    return this.#scopes.getStore()?.findLast((scope) => scope.durability !== undefined)?.durability
   }
 
   onStep(handler: StepHandler): void {
@@ -62,7 +73,8 @@ export class InternalHooks implements Disposable {
 
   [Symbol.dispose](): void {
     if (this.#scope.state === 'disposed') return
-    InternalHooks.#scopes.splice(InternalHooks.#scopes.indexOf(this.#scope.handlers), 1)
+    const { handlers, scopes } = this.#scope
+    scopes.splice(scopes.indexOf(handlers), 1)
     this.#scope = { state: 'disposed' }
   }
 }
