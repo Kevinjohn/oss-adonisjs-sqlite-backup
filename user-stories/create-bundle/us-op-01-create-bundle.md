@@ -11,7 +11,7 @@ As a host operator, I want to create a verified backup bundle from the configure
 
 ## Acceptance criteria
 
-- `DbBackup.run` checks the source/root layout before preparing the configured root and calls `SqliteBackup.create()`, which resolves the configured live path, selected migration table, lock timeout, WAL requirement and optional unreleased [Archive authentication](../REFERENCE.md#archive-authentication) policy. When configured, a matching signing key is required. A verification-only configuration raises `InvalidArgumentsException` before create acquires an archive lock.
+- `DbBackup.run` checks the source/root layout before preparing the configured root and calls `SqliteBackup.create()`, which resolves the configured live path, selected migration table, lock timeout, WAL requirement and optional [Archive authentication](../REFERENCE.md#archive-authentication) policy. When configured, a matching signing key is required. A verification-only configuration raises `InvalidArgumentsException` before create acquires an archive lock.
 - `createBundle()` validates private directory/source layout and takes the cooperative `.backup.lock` for creation and publication. Resource-cleanup failure can trigger bundle cleanup after the lock-release attempt. It relies on trusted archive parents and cooperating writers. The online copy can run while the application writes through other connections. Create refuses an active transaction on the source handle it uses. A borrowed handle stays open afterward.
 - The copy is made using SQLite backup, journal and migration metadata are checked, `readDatabaseIntegrityProblem()` runs full integrity and foreign-key checks, and a read-only database file plus manifest are written before READY is durably written last. With authentication enabled, create writes `manifest.sig` for the exact manifest bytes before READY.
 - Verification uses package-opened SQLite connections. SQL functions, collations or extensions registered only on the application's connection are not registered on those handles. A schema that depends on them, such as an expression index using an application-registered function, may fail verification; create fails closed and does not publish the bundle. There is no connection initialiser hook.
@@ -27,7 +27,7 @@ As a host operator, I want to create a verified backup bundle from the configure
 flowchart TD
     A["Operator runs db:backup create"] --> P["Check source/root layout"]
     P --> B["Prepare configured private backup root"]
-    B --> A2{"Unreleased authentication enabled without a signing key?"}
+    B --> A2{"Archive authentication enabled without a signing key?"}
     A2 -->|Yes| X1["Report configuration error before acquiring the lock"]
     A2 -->|No| C["Acquire lock and open configured live SQLite source"]
     C -->|Lock busy past lockTimeoutMs| X["Refuse E_BACKUP_LOCKED; retry later"]

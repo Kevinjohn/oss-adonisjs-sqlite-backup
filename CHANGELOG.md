@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-01
+
 - Add opt-in Ed25519 authentication for backup manifests, including `db:upgrade` snapshots.
   Configured verification and restore require a valid signature from the trusted host key.
   Configured retention excludes unsigned and invalid bundles from the keep count. Format-1

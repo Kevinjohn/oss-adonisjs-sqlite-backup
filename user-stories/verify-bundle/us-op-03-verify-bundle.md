@@ -1,6 +1,6 @@
 # US-OP-03 — Verify a published backup bundle
 
-As a host operator, I want to verify a named or newest backup bundle so that I can check its marker, manifest, database bytes and SQLite integrity before relying on it, and authenticate the manifest on unreleased builds with trusted keys configured.
+As a host operator, I want to verify a named or newest backup bundle so that I can check its marker, manifest, database bytes and SQLite integrity before relying on it, and authenticate the manifest with trusted keys configured.
 
 **Status:** Operator; current Ace and public service and standalone archive operation.
 **Access:** Operator able to read configured or explicitly selected backup directory.
@@ -18,7 +18,7 @@ As a host operator, I want to verify a named or newest backup bundle so that I c
 
 - The service accepts an archive root override. The standalone method uses the archive instance’s directory. Both API methods return the bundle name and path.
 - `verifyBundle()` selects a real directory, requires READY, parses the format-1 manifest, authenticates its bytes if configured, and checks file size, SHA-256, full SQLite integrity/foreign-key checks, and optional migration metadata.
-- With unreleased [Archive authentication](../REFERENCE.md#archive-authentication) enabled, a missing or invalid `manifest.sig` fails with `E_BACKUP_INVALID`. An explicit root override retains the app’s configured key. Verify checks the selected bundle; it reports a failure when that bundle fails authentication.
+- With [Archive authentication](../REFERENCE.md#archive-authentication) enabled, a missing or invalid `manifest.sig` fails with `E_BACKUP_INVALID`. An explicit root override retains the app’s configured key. Verify checks the selected bundle; it reports a failure when that bundle fails authentication.
 - A `--bundle` value that is not a valid bundle name, or that names something other than a real directory (for example a file or symlink), is refused with `E_BACKUP_UNSAFE` before any check runs. A missing bundle is `E_BACKUP_NOT_FOUND`; unreadable/mismatched content is `E_BACKUP_INVALID`. If validation fails and the previously seen READY marker has disappeared, verify reports `E_BACKUP_NOT_FOUND`. Default selection chooses the newest READY bundle by name before validation and never falls back to an older bundle on error. Use `--bundle` to verify the intended recovery point. A named selection may report `E_BACKUP_INVALID` for a missing READY marker when unpublication occurs before its readiness snapshot.
 - Verification is read-only and lock-free; a concurrent prune may cause the operation to fail. A successful check does not recheck READY after validation or guarantee continued publication.
 

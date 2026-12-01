@@ -4,7 +4,7 @@
 [![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933)](package.json)
 [![AdonisJS 7](https://img.shields.io/badge/AdonisJS-7-5a45ff)](https://adonisjs.com)
 
-> Latest pre-release: [v0.7.0](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/tree/v0.7.0). Install from GitHub releases. Archive authentication is unreleased and documented separately below.
+> Latest pre-release: [v0.8.0](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/tree/v0.8.0). Install from GitHub releases.
 
 SQLite backup and safe upgrade tooling for AdonisJS 7 Lucid apps (`better-sqlite3`):
 
@@ -34,12 +34,12 @@ verified file so you switch over only when ready.
 
 ## Install
 
-To install v0.7.0, use the commands below. This release requires Node.js 24+, AdonisJS 7, Lucid 22, `better-sqlite3` 13 and `@adonisjs/assembler` (dev
+To install v0.8.0, use the commands below. This release requires Node.js 24+, AdonisJS 7, Lucid 22, `better-sqlite3` 13 and `@adonisjs/assembler` (dev
 dependency for configure) on Linux/macOS (Windows is not supported)
-([0.7.0 release notes](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/tag/v0.7.0)):
+([0.8.0 release notes](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/tag/v0.8.0)):
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.7.0/kevinjohn-adonisjs-sqlite-backup-0.7.0.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.8.0/kevinjohn-adonisjs-sqlite-backup-0.8.0.tgz
 node ace configure @kevinjohn/adonisjs-sqlite-backup
 ```
 
@@ -93,9 +93,6 @@ from `@kevinjohn/adonisjs-sqlite-backup`. For the standalone `archive.create()` 
 
 ### Authenticating off-host backups
 
-This section describes unreleased source behavior. In v0.7.0, use
-`new BackupArchive(directory)` and the unsigned format-1 checks described above.
-
 For bundles transferred through shared storage or imported from another host, configure
 `authenticity` with trusted Ed25519 keys kept outside the archive. Load the keys from a protected
 host directory or secret store. On the host that creates backups, set both keys in `config/backup.ts`.
@@ -142,7 +139,7 @@ the previous trusted public key to verify and restore bundles created with that 
 It runs migrations without making a bundle for an in-memory database or a database with no tables.
 Otherwise it writes a verified bundle to the `pre-migration` subdirectory of the configured backup
 directory, or to `<database>.backups` beside the database when no directory is configured. It uses
-the same `lockTimeoutMs` and `requireWal` settings as `db:backup create`. With the unreleased
+the same `lockTimeoutMs` and `requireWal` settings as `db:backup create`. With
 [archive authentication](#authenticating-off-host-backups) enabled, it also applies that policy.
 Migrations start only after backup creation resolves successfully, including create finalization.
 

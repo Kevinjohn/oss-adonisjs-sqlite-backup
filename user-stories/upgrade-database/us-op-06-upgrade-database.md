@@ -19,7 +19,7 @@ As a host operator, I want the `db:upgrade` Ace command to create a verified pre
 - The command refuses with `Upgrade failed: …` and exit code 1 when the primary connection is not `better-sqlite3`.
 - A database with no row of type `table` in `sqlite_master`, or an in-memory database, is migrated without a pre-migration backup bundle. Views or SQLite header metadata alone do not meet the table condition. If the filename is not `:memory:` and a table exists, an empty filename or `file:` URI is refused before backup or migrations.
 - Otherwise it writes a verified bundle to `pre-migration` under the configured backup `directory`, or to `<database>.backups` beside the database when no directory is configured, and reports `Pre-upgrade backup written <path>`. A distinct `pre-migration` child is outside the configured root’s immediate retention scan; a symlink resolving it to the root or later configuring the fallback as the root subjects those bundles to retention.
-- The bundle uses the primary connection's migrations table (`migrations.tableName`, default `adonis_schema`) and the backup config's `lockTimeoutMs` and `requireWal`, as `db:backup create` does. It also uses the same unreleased [Archive authentication](../REFERENCE.md#archive-authentication) policy on the branch that writes a bundle, even when the directory is the fallback. If authentication is enabled and only the verification key is configured, bundle creation fails and migrations do not run. A non-WAL source is reported as a warning, or refused with `requireWal: true`.
+- The bundle uses the primary connection's migrations table (`migrations.tableName`, default `adonis_schema`) and the backup config's `lockTimeoutMs` and `requireWal`, as `db:backup create` does. It also uses the same [Archive authentication](../REFERENCE.md#archive-authentication) policy on the branch that writes a bundle, even when the directory is the fallback. If authentication is enabled and only the verification key is configured, bundle creation fails and migrations do not run. A non-WAL source is reported as a warning, or refused with `requireWal: true`.
 - The backup branch must resolve `createBundle()` successfully before migration starts. A late create failure stops the upgrade even if failed cleanup leaves READY visible. On success it runs the pending migrations with Lucid's migration runner, logging each migrated file or `Already up to date`. A migration failure is reported as one `Upgrade failed: …` line without a stack trace, exits 1, keeps the migration error in `error` and skips generation. After success outside production, schema generation runs by default on the primary connection. A nonzero or absent generator exit code becomes the command's exit code (default 1), and any generator error is retained. `completed()` adds no `Upgrade failed` line for the child failure; any child-owned output remains.
 
 ## User flow
@@ -32,7 +32,7 @@ flowchart TD
     D -->|Yes: skip backup| G["Run pending migrations"]
     D -->|No| S{"Filename is nonempty and not a file URI?"}
     S -->|No| X["Report invalid SQLite source and exit 1 before backup or migrations"]
-    S -->|Yes| E["Write verified backup to pre-migration or database.backups; sign if unreleased authentication is configured"]
+    S -->|Yes| E["Write verified backup to pre-migration or database.backups; sign if authentication is configured"]
     E --> F{"Backup creation finished successfully?"}
     F -->|No| C
     F -->|Yes: backup ready| G

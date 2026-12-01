@@ -11,17 +11,17 @@ As an application operator, I want to configure the Lucid connection, private ba
 
 ## Acceptance criteria
 
-| Config key      | Control                   | Required/default/conditions                                                                                                                           |
-| --------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `directory`     | `config/backup.ts` string | May be omitted/empty to disable configured operations; backup root must not contain the live database; a sibling backup folder is valid               |
-| `connection`    | Lucid connection name     | Optional; defaults to Lucid's configured connection; uses its source and migration table when available                                               |
-| `keep`          | Integer                   | Defaults to 7; minimum 1                                                                                                                              |
-| `lockTimeoutMs` | Integer milliseconds      | Defaults to 0; range 0–2,147,483,647                                                                                                                  |
-| `requireWal`    | Boolean                   | Defaults to false; true refuses sources not in WAL mode                                                                                               |
-| `authenticity`  | Ed25519 key configuration | Optional and unreleased; omitted by default. See [Archive authentication](../REFERENCE.md#archive-authentication) for keys and operation requirements |
+| Config key      | Control                   | Required/default/conditions                                                                                                             |
+| --------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `directory`     | `config/backup.ts` string | May be omitted/empty to disable configured operations; backup root must not contain the live database; a sibling backup folder is valid |
+| `connection`    | Lucid connection name     | Optional; defaults to Lucid's configured connection; uses its source and migration table when available                                 |
+| `keep`          | Integer                   | Defaults to 7; minimum 1                                                                                                                |
+| `lockTimeoutMs` | Integer milliseconds      | Defaults to 0; range 0–2,147,483,647                                                                                                    |
+| `requireWal`    | Boolean                   | Defaults to false; true refuses sources not in WAL mode                                                                                 |
+| `authenticity`  | Ed25519 key configuration | Optional; omitted by default. See [Archive authentication](../REFERENCE.md#archive-authentication) for keys and operation requirements  |
 
 - Ace configure requires the host's `@adonisjs/assembler` for codemods, writes the config stub unless the config already exists, preserves edits on rerun, and registers the provider and the package command loader (`@kevinjohn/adonisjs-sqlite-backup/commands`), which provides `db:backup` and `db:upgrade`. Configure also registers the Lucid command loader for schema generation after upgrade. The stub calls `defineConfig`, and the provider applies it again to the host config before constructing the service. The provider binds `sqlite.backup` from backup and Lucid config; the boot-aware `@kevinjohn/adonisjs-sqlite-backup/services/main` import resolves the same singleton.
-- `defineConfig` rejects invalid `connection`, `requireWal`, `directory`, `keep`, `lockTimeoutMs` and `authenticity` with AdonisJS’s `InvalidArgumentsException`. An absent or empty directory disables configured service operations. List, verify and restore preparation still accept an explicit archive root. Verify and restore preparation apply any configured authenticity policy to that root. Schedule create followed by prune when authentication is omitted or both keys are present. An unreleased verification-only host can use a public key alone for recovery and retention, and must leave create out of its schedule.
+- `defineConfig` rejects invalid `connection`, `requireWal`, `directory`, `keep`, `lockTimeoutMs` and `authenticity` with AdonisJS’s `InvalidArgumentsException`. An absent or empty directory disables configured service operations. List, verify and restore preparation still accept an explicit archive root. Verify and restore preparation apply any configured authenticity policy to that root. Schedule create followed by prune when authentication is omitted or both keys are present. A verification-only host can use a public key alone for recovery and retention, and must leave create out of its schedule.
 - At host startup, check the resolved `backup.config.directory` first. When it is empty, configured backups are disabled: the provider still boots, `checkSource()`, `prepareDirectory()`, `create()` and `prune()` would throw `E_BACKUP_DISABLED`, so the host skips them and schedules nothing, and recovery reads take an explicit directory. When it is set and the host creates unsigned backups or has both keys, `checkSource()` can fail fast without making a bundle; call `prepareDirectory()` once to create/tighten the root to `0700` before scheduling create then prune. When the configured live path resolves, `prepareDirectory()` refuses a root containing it with `E_BACKUP_UNSAFE` before creating or changing anything. It ignores invalid source configuration during this layout check to permit borrowed-handle use; the separately called `checkSource()` rejects invalid or unreadable configured sources.
 - Service calls to `create()` and `prune()` require an existing backup root and do not recreate a vanished one. The `db:backup create` command calls `prepareDirectory()` before `create()`; callers using the service directly must prepare the root themselves. Host owns scheduling and any later switch to a staged restore file.
 - A caller using the [standalone archive lock](../integration/us-int-02-archive-lock.md) provides an existing private root. `archive.acquireLock()` does not check root privacy.
@@ -35,7 +35,7 @@ Once set up, follow the [create flow](../create-bundle/us-op-01-create-bundle.md
 ```mermaid
 flowchart TD
     A["Run Ace configure; existing config edits are preserved"] --> B["Set config/backup.ts and Lucid SQLite path"]
-    B --> C["Choose retention, locking, WAL and optional unreleased authentication policy"]
+    B --> C["Choose retention, locking, WAL and optional authentication policy"]
     C --> K{"Configuration valid?"}
     K -->|No| F["Report configuration or setup failure"]
     K -->|Yes| C1{"Resolved backup directory set?"}

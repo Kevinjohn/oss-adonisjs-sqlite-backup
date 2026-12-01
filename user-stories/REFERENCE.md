@@ -38,8 +38,7 @@ Standalone exports are in [the package index](../index.ts). The package root and
 
 ## Archive authentication
 
-Archive authentication is unreleased at this source baseline. In v0.7.0, the constructor is
-`new BackupArchive(directory)`; no authentication options or signature checks are available.
+Opt-in archive authentication is available from v0.8.0.
 
 `authenticity` defaults to omitted. Set it in `config/backup.ts` with `defineConfig`, or in the second
 argument to `new BackupArchive(directory, { authenticity })`. It requires one Ed25519 public
