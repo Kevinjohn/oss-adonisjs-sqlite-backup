@@ -6,23 +6,23 @@ export interface SqliteBackupFake extends Disposable {
   restore(): void
 }
 
+type ScopeState = { state: 'active'; restore: () => void } | { state: 'restored' }
+
 /**
  * Idempotent disposable scope that restores the wrapped `SqliteBackup` service.
  */
 export class SqliteBackupFakeScope implements SqliteBackupFake {
-  #restore: (() => void) | null
+  #scope: ScopeState
 
   constructor(restore: () => void) {
-    this.#restore = restore
+    this.#scope = { state: 'active', restore }
   }
 
   restore(): void {
-    const restore = this.#restore
-    if (!restore) {
-      return
-    }
-    this.#restore = null
-    restore()
+    const scope = this.#scope
+    if (scope.state === 'restored') return
+    this.#scope = { state: 'restored' }
+    scope.restore()
   }
 
   [Symbol.dispose](): void {

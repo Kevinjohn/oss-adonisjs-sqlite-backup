@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { mock } from 'node:test'
 import { createBundle, verifyBundle } from '../src/bundles.ts'
 import { acquireLock } from '../src/lock.ts'
+import { BackupErrorDetails } from '../src/errors.ts'
 import { InternalHooks } from '../src/internal_hooks.ts'
 import { openDatabase } from '../src/native.ts'
 import { prepareRestore } from '../src/restore.ts'
@@ -281,23 +282,27 @@ test.group('verify and prepareRestore', (group) => {
     mkdirSync(stage)
     const target = join(stage, 'staged.db')
     // Once the copy has landed, the staging folder stops accepting deletions.
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'restore:copied') chmodSync(stage, 0o500)
-    }
+    })
     try {
       const error = (() => {
         try {
           prepareRestore({ directory, target, livePath: live })
           return undefined
         } catch (caught) {
-          return caught as Error & { code?: string; cleanupError?: NodeJS.ErrnoException }
+          return caught as AggregateError
         }
       })()
-      assert.instanceOf(error, errors.E_BACKUP_INVALID)
-      assert.equal(error?.code, 'E_BACKUP_INVALID')
-      assert.equal(error?.cleanupError?.code, 'EACCES')
+      assert.instanceOf(error, AggregateError)
+      assert.instanceOf(error?.cause, errors.E_BACKUP_INVALID)
+      assert.strictEqual(error?.errors[0], error?.cause)
+      assert.equal(
+        (BackupErrorDetails.get(error)?.cleanupError as NodeJS.ErrnoException).code,
+        'EACCES'
+      )
     } finally {
-      InternalHooks.step = undefined
       chmodSync(stage, 0o700)
     }
   })
@@ -448,11 +453,12 @@ test.group('verify and prepareRestore', (group) => {
       const stage = join(root, 'diana-prince')
       mkdirSync(stage)
       const target = join(stage, 'restored.db')
-      InternalHooks.durability = (event, file) => {
+      using durabilityHook = new InternalHooks()
+      durabilityHook.onDurability((event, file) => {
         if (event !== 'sync' || file !== target) return
         chmodSync(stage, 0o500)
         throw primary
-      }
+      })
       try {
         let failure: unknown
         try {
@@ -465,11 +471,10 @@ test.group('verify and prepareRestore', (group) => {
         assert.lengthOf((failure as AggregateError).errors, 2)
         assert.strictEqual((failure as AggregateError).errors[0], primary)
         assert.strictEqual((failure as Error).cause, primary)
-        const cleanupError = (failure as { cleanupError: NodeJS.ErrnoException }).cleanupError
+        const cleanupError = BackupErrorDetails.get(failure)?.cleanupError as NodeJS.ErrnoException
         assert.equal(cleanupError.code, 'EACCES')
         assert.strictEqual((failure as AggregateError).errors[1], cleanupError)
       } finally {
-        InternalHooks.durability = undefined
         chmodSync(stage, 0o700)
       }
     })
@@ -477,23 +482,20 @@ test.group('verify and prepareRestore', (group) => {
 
   test('reports a bundle pruned after selection as not found', async ({ assert }) => {
     const target = join(root, 'pruned-stage.db')
-    InternalHooks.step = (step, detail) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step, detail) => {
       if (step === 'restore:checked' && detail === target) rmSync(path, { recursive: true })
-    }
-    try {
-      const error = (() => {
-        try {
-          prepareRestore({ directory, target, livePath: live, name })
-          return undefined
-        } catch (caught) {
-          return caught as NodeJS.ErrnoException & { code?: string; cause?: NodeJS.ErrnoException }
-        }
-      })()
-      assert.equal(error?.code, 'E_BACKUP_NOT_FOUND')
-      assert.equal(error?.cause?.code, 'ENOENT')
-      assert.isFalse(existsSync(target))
-    } finally {
-      InternalHooks.step = undefined
-    }
+    })
+    const error = (() => {
+      try {
+        prepareRestore({ directory, target, livePath: live, name })
+        return undefined
+      } catch (caught) {
+        return caught as NodeJS.ErrnoException & { code?: string; cause?: NodeJS.ErrnoException }
+      }
+    })()
+    assert.equal(error?.code, 'E_BACKUP_NOT_FOUND')
+    assert.equal(error?.cause?.code, 'ENOENT')
+    assert.isFalse(existsSync(target))
   })
 })

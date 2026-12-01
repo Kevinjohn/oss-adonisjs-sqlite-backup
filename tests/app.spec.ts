@@ -21,6 +21,7 @@ import { InvalidArgumentsException, RuntimeException } from '@adonisjs/core/exce
 import { IgnitorFactory } from '@adonisjs/core/factories'
 import type { ApplicationService } from '@adonisjs/core/types'
 import { defineConfig as defineDatabaseConfig } from '@adonisjs/lucid'
+import { E_BACKUP_UNSAFE } from '../src/errors.ts'
 import { InternalHooks } from '../src/internal_hooks.ts'
 import { prepareDirectory } from '../src/directory.ts'
 import { createBundle } from '../src/bundles.ts'
@@ -626,25 +627,25 @@ test('command reports the original create failure and its cleanup failure', asyn
     const db = openDatabase(live)
     db.exec('CREATE TABLE entries(id INTEGER PRIMARY KEY)')
     db.close()
-    const original = new Error('original copy failure')
-    InternalHooks.step = (step) => {
+    const original = new E_BACKUP_UNSAFE('original copy failure')
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'create:copied') throw original
       if (step === 'create:cleanup') throw new Error('cleanup permission failure')
-    }
+    })
     const ace = await app.container.make('ace')
     ace.ui.switchMode('raw')
     const command = await ace.exec('db:backup', ['create'])
     command.assertFailed()
-    assert.strictEqual(command.error, original)
+    assert.strictEqual((command.error as AggregateError).cause, original)
     assert.equal(command.exitCode, 1)
     assert.lengthOf(
       ace.ui.logger.getLogs().filter((log) => log.message.includes('original copy failure')),
       1
     )
-    command.assertLogMatches(/original copy failure/)
+    command.assertLogMatches(/E_BACKUP_UNSAFE: original copy failure/)
     command.assertLogMatches(/backup temp cleanup failed: Error: cleanup permission failure/)
   } finally {
-    InternalHooks.step = undefined
     await app.terminate()
     cleanup()
   }
@@ -665,11 +666,12 @@ test('prune reports observed removals and earlier failures when archive sync fai
     const interrupted = 'bak-utc-20010101-000000-002'
     mkdirSync(join(directory, abandoned))
     mkdirSync(join(directory, interrupted))
-    InternalHooks.step = (step, name) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step, name) => {
       if (step === 'prune:unpublished' && name === interrupted) {
         throw Object.assign(new Error('remove failed'), { code: 'EACCES' })
       }
-    }
+    })
     const restoreSync = failDirectorySync(directory, new Error('final archive sync failed'))
     try {
       const ace = await app.container.make('ace')
@@ -687,7 +689,6 @@ test('prune reports observed removals and earlier failures when archive sync fai
       assert.isTrue(existsSync(join(directory, interrupted)))
     } finally {
       restoreSync()
-      InternalHooks.step = undefined
     }
   } finally {
     await app.terminate()
@@ -774,9 +775,10 @@ test('command reports rollback and close failures without hiding the create erro
     }
     originalClose.call(this)
   }
-  InternalHooks.step = (step) => {
+  using stepHook = new InternalHooks()
+  stepHook.onStep((step) => {
     if (step === 'create:copied') throw new Error('original copy diagnostic')
-  }
+  })
   try {
     const db = openDatabase(live)
     db.exec('CREATE TABLE entries(id INTEGER PRIMARY KEY)')
@@ -789,7 +791,6 @@ test('command reports rollback and close failures without hiding the create erro
     command.assertLogMatches(/backup native cleanup failed: Error: rollback diagnostic/)
     command.assertLogMatches(/backup native cleanup failed: Error: close diagnostic/)
   } finally {
-    InternalHooks.step = undefined
     prototype.exec = originalExec
     prototype.close = originalClose
     try {
@@ -811,6 +812,39 @@ test('command reports rollback and close failures without hiding the create erro
   }
 }).timeout(30_000)
 
+test('command ignores unrelated properties on an incoming error', async ({ assert }) => {
+  const { root, cleanup } = createTemporaryRoot()
+  const { app, live } = await bootApp(root)
+  try {
+    openDatabase(live).close()
+    const primary = Object.assign(new Error('Oliver Queen copy failure'), {
+      pruneProgress: 'other package metadata',
+      resourceCleanupErrors: 17,
+      cleanupError: 'untrusted diagnostic',
+    })
+    using hooks = new InternalHooks()
+    hooks.onStep((step) => {
+      if (step === 'create:copied') throw primary
+    })
+    const ace = await app.container.make('ace')
+    ace.ui.switchMode('raw')
+    const command = await ace.exec('db:backup', ['create'])
+
+    command.assertFailed()
+    assert.strictEqual(command.error, primary)
+    command.assertLogMatches(/Oliver Queen copy failure/)
+    assert.isFalse(
+      ace.ui.logger.getLogs().some((log) => log.message.includes('untrusted diagnostic'))
+    )
+  } finally {
+    try {
+      await app.terminate()
+    } finally {
+      cleanup()
+    }
+  }
+}).timeout(30_000)
+
 test('command reports a falsy temporary cleanup failure', async () => {
   const { root, cleanup } = createTemporaryRoot()
   const { app, live } = await bootApp(root)
@@ -818,10 +852,11 @@ test('command reports a falsy temporary cleanup failure', async () => {
     const db = openDatabase(live)
     db.exec('CREATE TABLE entries(id INTEGER PRIMARY KEY)')
     db.close()
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'create:copied') throw new Error('original copy failure')
       if (step === 'create:cleanup') throw 0
-    }
+    })
     const ace = await app.container.make('ace')
     ace.ui.switchMode('raw')
     const command = await ace.exec('db:backup', ['create'])
@@ -829,7 +864,6 @@ test('command reports a falsy temporary cleanup failure', async () => {
     command.assertLogMatches(/original copy failure/)
     command.assertLogMatches(/backup temp cleanup failed: 0/)
   } finally {
-    InternalHooks.step = undefined
     try {
       await app.terminate()
     } finally {

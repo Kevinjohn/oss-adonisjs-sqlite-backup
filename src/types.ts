@@ -34,9 +34,7 @@ export interface DirectoryLock {
    * ```ts
    * lock.release()
    * ```
-   * @throws AggregateError propagated from rollback or close, or created when both fail and
-   * rollback throws an aggregate, a non-Error value, or an Error that cannot carry the close
-   * failure, such as a frozen Error.
+   * @throws AggregateError propagated from rollback or close, or created when both fail.
    */
   release(): void
 }
@@ -79,12 +77,12 @@ export interface BackupConfigInput {
 
 /** Config after defaults are applied. */
 export interface BackupConfig {
-  connection?: string
-  directory: string
-  keep: number
-  lockTimeoutMs: number
-  requireWal: boolean
-  authenticity?: ArchiveAuthenticity
+  readonly connection?: string
+  readonly directory: string
+  readonly keep: number
+  readonly lockTimeoutMs: number
+  readonly requireWal: boolean
+  readonly authenticity?: ArchiveAuthenticity
 }
 
 /** The part of Lucid's `config/database.ts` the package reads. */
@@ -150,7 +148,7 @@ export interface PruneResult {
   failed: Array<{ name: string; reason: string }>
 }
 
-/** Observations attached as `pruneProgress` to a prune finalization error. */
+/** Observations available as `errors.BackupErrorDetails.get(error)?.pruneProgress`. */
 export interface PruneProgress extends PruneResult {
   /** The final archive sync failed, so removal durability is unconfirmed. */
   archiveSyncFailed: boolean

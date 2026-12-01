@@ -78,18 +78,20 @@ if (mode === 'lock') {
   process.send!(JSON.stringify(result))
   process.disconnect()
 } else if (mode === 'crash-create') {
-  InternalHooks.step = (step, file) => {
+  using stepHook = new InternalHooks()
+  stepHook.onStep((step, file) => {
     if (at === 'mid-copy' && step === 'create:copying') {
       killWhenFileGrows(file, Math.floor(statSync(path).size / 4))
     } else if (step === at) die()
-  }
+  })
   process.send!('ready')
   await createBundle({ livePath: path, directory: arg! })
   process.send!('finished without crashing')
 } else if (mode === 'crash-prune') {
-  InternalHooks.step = (step) => {
+  using stepHook = new InternalHooks()
+  stepHook.onStep((step) => {
     if (step === 'prune:unpublished') die()
-  }
+  })
   process.send!('ready')
   pruneBundles({ directory: path, keep: Number(arg) })
   process.send!('finished without crashing')

@@ -17,11 +17,11 @@ import { performance } from 'node:perf_hooks'
 import { mock } from 'node:test'
 import { createBundle, listBundles, verifyBundle } from '../src/bundles.ts'
 import { defineConfig } from '../src/define_config.ts'
+import { BackupErrorDetails } from '../src/errors.ts'
 import { InternalHooks } from '../src/internal_hooks.ts'
 import { acquireLock } from '../src/lock.ts'
 import { pruneBundles } from '../src/prune.ts'
 import { SqliteBackup } from '../src/sqlite_backup.ts'
-import type { PruneProgress } from '../src/types.ts'
 import {
   failDirectorySync,
   makeLiveDatabase,
@@ -248,7 +248,8 @@ test.group('pruneBundles', (group) => {
     symlinkSync(directory, alias)
     let refused: unknown
     let elapsed = Infinity
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step !== 'create:copying') return
       const started = performance.now()
       try {
@@ -258,12 +259,8 @@ test.group('pruneBundles', (group) => {
       } finally {
         elapsed = performance.now() - started
       }
-    }
-    try {
-      await createMany(1)
-    } finally {
-      InternalHooks.step = undefined
-    }
+    })
+    await createMany(1)
     assert.propertyVal(refused as object, 'code', 'E_BACKUP_LOCKED')
     assert.isBelow(elapsed, 1_000)
     assert.deepEqual(pruneBundles({ directory, keep: 1 }).removed, [oldest])
@@ -281,10 +278,11 @@ test.group('pruneBundles', (group) => {
       if (this.name === join(directory, '.backup.lock') && sql === 'ROLLBACK') throw rollbackError
       return originalExec.call(this, sql)
     }
+    using listingHook = new InternalHooks()
     if (primary) {
-      InternalHooks.step = (step) => {
+      listingHook.onStep((step) => {
         if (step === 'list:read') throw primary.error
-      }
+      })
     }
     let failure: unknown
     try {
@@ -292,7 +290,6 @@ test.group('pruneBundles', (group) => {
     } catch (error) {
       failure = error
     } finally {
-      InternalHooks.step = undefined
       prototype.exec = originalExec
     }
     acquireLock(directory).release()
@@ -303,10 +300,9 @@ test.group('pruneBundles', (group) => {
     mkdirSync(directory, { mode: 0o700 })
     const primary = new Error('directory listing failed')
     const { failure, rollbackError } = pruneWithFailures({ error: primary })
-    assert.strictEqual(failure, primary)
-    assert.deepEqual((failure as { resourceCleanupErrors: unknown[] }).resourceCleanupErrors, [
-      rollbackError,
-    ])
+    assert.strictEqual((failure as AggregateError).cause, primary)
+    assert.deepEqual((failure as AggregateError).errors, [primary, rollbackError])
+    assert.deepEqual(BackupErrorDetails.get(failure)?.resourceCleanupErrors, [rollbackError])
   })
 
   test('keeps both failures when pruning throws a non-Error', ({ assert }) => {
@@ -314,22 +310,17 @@ test.group('pruneBundles', (group) => {
     const { failure, rollbackError } = pruneWithFailures({ error: undefined })
     assert.instanceOf(failure, AggregateError)
     assert.deepEqual((failure as AggregateError).errors, [undefined, rollbackError])
-    assert.deepEqual((failure as { resourceCleanupErrors: unknown[] }).resourceCleanupErrors, [
-      rollbackError,
-    ])
+    assert.deepEqual(BackupErrorDetails.get(failure)?.resourceCleanupErrors, [rollbackError])
   })
 
   test('reports a listing failure even when lock release succeeds', ({ assert }) => {
     mkdirSync(directory, { mode: 0o700 })
     const primary = new Error('directory listing failed')
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'list:read') throw primary
-    }
-    try {
-      assert.throws(() => pruneBundles({ directory, keep: 1 }), /directory listing failed/)
-    } finally {
-      InternalHooks.step = undefined
-    }
+    })
+    assert.throws(() => pruneBundles({ directory, keep: 1 }), /directory listing failed/)
     acquireLock(directory).release()
   })
 
@@ -352,7 +343,7 @@ test.group('pruneBundles', (group) => {
       restoreSync()
     }
     assert.strictEqual(failure, syncError)
-    assert.deepEqual((failure as { pruneProgress: PruneProgress }).pruneProgress, {
+    assert.deepEqual(BackupErrorDetails.get(failure)?.pruneProgress, {
       removed: [oldest],
       abandoned: [],
       failed: [],
@@ -363,34 +354,58 @@ test.group('pruneBundles', (group) => {
     acquireLock(directory).release()
   })
 
+  test('records pruning progress without wrapping or mutating a frozen aggregate', async ({
+    assert,
+  }) => {
+    const [oldest] = await createMany(2)
+    const primary = Object.freeze(new AggregateError([new Error('Victor Stone removal failed')]))
+    using failureHook = new InternalHooks()
+    failureHook.onStep((step) => {
+      if (step === 'prune:unpublished') throw primary
+    })
+    let failure: unknown
+    try {
+      pruneBundles({ directory, keep: 1 })
+    } catch (error) {
+      failure = error
+    }
+    assert.strictEqual(failure, primary)
+    assert.isFalse(Object.hasOwn(primary, 'pruneProgress'))
+    assert.deepEqual(BackupErrorDetails.get(failure)?.pruneProgress, {
+      removed: [],
+      abandoned: [],
+      failed: [],
+      archiveSyncFailed: false,
+    })
+    assert.isFalse(existsSync(join(directory, oldest!, 'READY')))
+    acquireLock(directory).release()
+  })
+
   test('retains removals and per-item errors after lock release fails', async ({ assert }) => {
     const [oldest, newest] = await createMany(2)
     const abandoned = 'bak-utc-20010101-000000-001'
     const interrupted = 'bak-utc-20010101-000000-002'
     mkdirSync(join(directory, abandoned))
     mkdirSync(join(directory, interrupted))
-    InternalHooks.step = (step, name) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step, name) => {
       if (step === 'prune:unpublished' && name === interrupted) {
         throw Object.assign(new Error('remove failed'), { code: 'EACCES' })
       }
-    }
+    })
     const frozenRollbackError = Object.freeze(new Error('lock rollback failed'))
-    try {
-      const { failure } = pruneWithFailures(undefined, frozenRollbackError)
-      assert.strictEqual((failure as Error).cause, frozenRollbackError)
-      assert.deepEqual((failure as { pruneProgress: PruneProgress }).pruneProgress, {
-        removed: [oldest],
-        abandoned: [abandoned],
-        failed: [{ name: interrupted, reason: 'Error: remove failed' }],
-        archiveSyncFailed: false,
-      })
-      assert.isFalse(existsSync(join(directory, oldest!)))
-      assert.isTrue(existsSync(join(directory, newest!)))
-      assert.isFalse(existsSync(join(directory, abandoned)))
-      assert.isTrue(existsSync(join(directory, interrupted)))
-    } finally {
-      InternalHooks.step = undefined
-    }
+    const { failure } = pruneWithFailures(undefined, frozenRollbackError)
+    assert.strictEqual(failure, frozenRollbackError)
+    assert.deepEqual(BackupErrorDetails.get(failure)?.pruneProgress, {
+      removed: [oldest],
+      abandoned: [abandoned],
+      failed: [{ name: interrupted, reason: 'Error: remove failed' }],
+      archiveSyncFailed: false,
+    })
+    assert.isFalse(existsSync(join(directory, oldest!)))
+    assert.isTrue(existsSync(join(directory, newest!)))
+    assert.isFalse(existsSync(join(directory, abandoned)))
+    assert.isTrue(existsSync(join(directory, interrupted)))
   })
 
   test('configured prune protects a live file in an unfinished bundle', ({ assert }) => {
@@ -435,9 +450,10 @@ test.group('pruneBundles', (group) => {
         originalRm(...args)
       })
       syncBuiltinESMExports()
-      InternalHooks.durability = (event, path) => {
+      using durabilityHook = new InternalHooks()
+      durabilityHook.onDurability((event, path) => {
         if (event === 'sync') syncs.push(path)
-      }
+      })
       try {
         if (code === 'EACCES') {
           const result = pruneBundles({ directory, keep: 2 })
@@ -453,7 +469,7 @@ test.group('pruneBundles', (group) => {
             failure = error
           }
           assert.strictEqual(failure, removalError)
-          assert.deepEqual((failure as { pruneProgress: PruneProgress }).pruneProgress, {
+          assert.deepEqual(BackupErrorDetails.get(failure)?.pruneProgress, {
             removed: [],
             abandoned: [],
             failed: [],
@@ -467,7 +483,6 @@ test.group('pruneBundles', (group) => {
         assert.equal(verifyBundle(directory, retained).name, retained)
         acquireLock(directory).release()
       } finally {
-        InternalHooks.durability = undefined
         rm.mock.restore()
         syncBuiltinESMExports()
       }
@@ -482,9 +497,10 @@ test.group('pruneBundles', (group) => {
       const [oldest] = await createMany(2)
       const syncError = new Error('Victor Stone archive fsync failed')
       const restoreSync = failDirectorySync(directory, syncError)
-      InternalHooks.step = (step) => {
+      using stepHook = new InternalHooks()
+      stepHook.onStep((step) => {
         if (step === 'prune:unpublished') throw primary
-      }
+      })
       try {
         let failure: unknown
         try {
@@ -495,7 +511,7 @@ test.group('pruneBundles', (group) => {
         assert.instanceOf(failure, AggregateError)
         assert.notStrictEqual(failure, primary)
         assert.deepEqual((failure as AggregateError).errors, [primary, syncError])
-        assert.deepEqual((failure as { pruneProgress: PruneProgress }).pruneProgress, {
+        assert.deepEqual(BackupErrorDetails.get(failure)?.pruneProgress, {
           removed: [],
           abandoned: [],
           failed: [],
@@ -504,7 +520,6 @@ test.group('pruneBundles', (group) => {
         assert.isFalse(existsSync(join(directory, oldest!, 'READY')))
       } finally {
         restoreSync()
-        InternalHooks.step = undefined
       }
       acquireLock(directory).release()
     })

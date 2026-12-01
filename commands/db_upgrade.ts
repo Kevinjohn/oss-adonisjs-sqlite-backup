@@ -32,6 +32,7 @@ export default class DbUpgrade extends BaseCommand {
    * @throws AggregateError propagated by pre-migration bundle creation.
    */
   async run() {
+    this.#childReportedFailure = false
     const db = await this.app.container.make('lucid.db')
     const connectionConfig = db.getRawConnection(db.primaryConnectionName)?.config
     if (connectionConfig?.client !== 'better-sqlite3') {
@@ -90,8 +91,8 @@ export default class DbUpgrade extends BaseCommand {
 
   /** Reports a failure kept in `error` as one line, so Ace does not render it with the stack. */
   async completed() {
-    if (!this.error) return false
     if (this.#childReportedFailure) return true
+    if (!this.error) return false
     const detail =
       this.error instanceof InvalidArgumentsException
         ? `Error: ${this.error.message}`

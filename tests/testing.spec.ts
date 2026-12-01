@@ -189,6 +189,24 @@ test.group('testing fakes', () => {
     }
   })
 
+  test('an undefined fake override still calls the real method', async ({ assert }) => {
+    const { root, cleanup } = createTemporaryRoot()
+    const { app, live } = await bootApp(root)
+    try {
+      const backup = await app.container.make('sqlite.backup')
+      using fake = await fakeSqliteBackup(app, {
+        livePath: undefined,
+        list: () => [FAKE_BUNDLE],
+      })
+      assert.isFunction(fake.restore)
+      assert.equal(backup.livePath(), live)
+      assert.deepEqual(backup.list(), [FAKE_BUNDLE])
+    } finally {
+      await app.terminate()
+      cleanup()
+    }
+  })
+
   test('restores automatically when the using block throws', async ({ assert }) => {
     const { root, cleanup } = createTemporaryRoot()
     const { app, live } = await bootApp(root)

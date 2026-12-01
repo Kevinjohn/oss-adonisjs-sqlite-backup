@@ -1,4 +1,4 @@
-import { assertArchiveAuthenticity } from './authenticity.ts'
+import { resolveArchiveAuthenticity } from './authenticity.ts'
 import { createBundle, listBundles, verifyBundle } from './bundles.ts'
 import { prepareDirectory } from './directory.ts'
 import { acquireLock } from './lock.ts'
@@ -36,8 +36,8 @@ export class BackupArchive {
     readonly directory: string,
     { authenticity }: { authenticity?: ArchiveAuthenticity } = {}
   ) {
-    assertArchiveAuthenticity(authenticity)
-    this.#authenticity = authenticity
+    const capability = resolveArchiveAuthenticity(authenticity)
+    this.#authenticity = capability.mode === 'unsigned' ? undefined : capability
   }
 
   /**

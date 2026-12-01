@@ -618,11 +618,32 @@ test.group('db:upgrade', (group) => {
     const command = await booted.upgrade([])
     assert.equal(command.exitCode, 7)
     assert.isUndefined(command.error)
+    assert.isTrue(await (command as DbUpgrade).completed())
     assert.lengthOf(
       ace.ui.logger.getLogs().filter((log) => log.message.includes('schema child failed')),
       1
     )
     assert.notInclude(booted.logs(), 'Upgrade failed:')
+  })
+
+  test('reports an upgrade error after reusing an instance with a prior schema failure', async ({
+    assert,
+  }) => {
+    writeMigration(root, '001_wayne', "this.schema.createTable('wayne', (t) => t.increments('id'))")
+    const booted = await bootApp(root)
+    app = booted.app
+    const ace = await app.container.make('ace')
+    const schema = join(root, 'database', 'schema.ts')
+    mkdirSync(schema)
+    const command = await ace.create(DbUpgrade, [])
+    await command.exec()
+    command.assertFailed()
+    assert.include(booted.logs(), 'Unable to generate schema classes')
+
+    writeMigration(root, '002_kent', "await this.db.rawQuery('SELECT * FROM missing_kent')")
+    await command.exec()
+    assert.include(booted.logs(), 'Upgrade failed:')
+    assert.include(booted.logs(), 'missing_kent')
   })
 
   test('does not generate schema classes in production', async ({ assert }) => {

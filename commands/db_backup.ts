@@ -1,11 +1,11 @@
 import { BaseCommand, args, flags } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 import * as errors from '../src/errors.ts'
-import { BACKUP_ERROR_CODES, E_BACKUP_UNSAFE } from '../src/errors.ts'
+import { BACKUP_ERROR_CODES, BackupErrorDetails, E_BACKUP_UNSAFE } from '../src/errors.ts'
 import { pruneKeepProblem } from '../src/prune.ts'
 import { resolveFilesystemPath } from '../src/paths.ts'
 import { assertSafeLayout } from '../src/source.ts'
-import type { PruneProgress, PruneResult } from '../src/types.ts'
+import type { PruneResult } from '../src/types.ts'
 
 const OPERATIONS = ['create', 'list', 'verify', 'restore-prepare', 'prune'] as const
 
@@ -118,15 +118,19 @@ export default class DbBackup extends BaseCommand {
   async completed() {
     const error = this.error
     if (!error) return false
-    const backupCode = BACKUP_ERROR_CODES.find((code) => error instanceof errors[code])
+    const details = BackupErrorDetails.get(error)
+    const primary = error instanceof AggregateError ? error.cause : error
+    const backupCode = BACKUP_ERROR_CODES.find((code) => primary instanceof errors[code])
     const code = backupCode ? `${backupCode}: ` : ''
     const message = error instanceof Error ? error.message : String(error)
-    const primary =
-      error instanceof AggregateError && Object.hasOwn(error, 'cause')
-        ? `: ${String(error.cause)}`
+    const cause =
+      error instanceof AggregateError &&
+      Object.hasOwn(error, 'cause') &&
+      (!(primary instanceof Error) || message !== primary.message)
+        ? `: ${String(primary)}`
         : ''
-    this.logger.error(`db:backup ${this.operation} failed: ${code}${message}${primary}`)
-    const progress = (error as { pruneProgress?: PruneProgress } | null | undefined)?.pruneProgress
+    this.logger.error(`db:backup ${this.operation} failed: ${code}${message}${cause}`)
+    const progress = details?.pruneProgress
     if (progress) {
       this.#reportPruneFailures(progress.failed)
       for (const name of progress.removed) this.logger.warning(`Observed removed bundle: ${name}`)
@@ -136,22 +140,19 @@ export default class DbBackup extends BaseCommand {
         this.logger.warning('Archive sync failed. Removal durability is unconfirmed.')
       }
     }
-    if (error !== null && typeof error === 'object' && Object.hasOwn(error, 'cleanupError'))
-      this.logger.error(
-        `backup temp cleanup failed: ${String((error as { cleanupError?: unknown }).cleanupError)}`
-      )
-    const resourceErrors =
-      (error !== null && typeof error === 'object'
-        ? (error as { resourceCleanupErrors?: unknown[] }).resourceCleanupErrors
-        : undefined) ?? []
-    for (const resourceError of resourceErrors) {
-      this.logger.error(`backup native cleanup failed: ${String(resourceError)}`)
-      const nestedErrors =
-        resourceError !== null && typeof resourceError === 'object'
-          ? (resourceError as { resourceCleanupErrors?: unknown[] }).resourceCleanupErrors
-          : undefined
-      for (const nestedError of nestedErrors ?? [])
+    if (details && Object.hasOwn(details, 'cleanupError')) {
+      this.logger.error(`backup temp cleanup failed: ${String(details.cleanupError)}`)
+    }
+    for (const resourceError of details?.resourceCleanupErrors ?? []) {
+      const nestedDetails = BackupErrorDetails.get(resourceError)
+      const diagnostic =
+        resourceError instanceof AggregateError && nestedDetails
+          ? resourceError.cause
+          : resourceError
+      this.logger.error(`backup native cleanup failed: ${String(diagnostic)}`)
+      for (const nestedError of nestedDetails?.resourceCleanupErrors ?? []) {
         this.logger.error(`backup native cleanup failed: ${String(nestedError)}`)
+      }
     }
     return true
   }

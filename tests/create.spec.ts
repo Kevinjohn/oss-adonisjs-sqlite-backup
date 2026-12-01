@@ -18,6 +18,7 @@ import { BackupArchive } from '../index.ts'
 import { createBundle, listBundles, verifyBundle } from '../src/bundles.ts'
 import { readDatabaseIntegrityProblem } from '../src/checks.ts'
 import { acquireLock } from '../src/lock.ts'
+import { BackupErrorDetails } from '../src/errors.ts'
 import { InternalHooks } from '../src/internal_hooks.ts'
 import { requireFormattedBundleName } from '../src/names.ts'
 import { openDatabase } from '../src/native.ts'
@@ -196,20 +197,16 @@ test.group('createBundle', (group) => {
     const copying = new Promise<void>((resolve) => {
       resolveCopying = resolve
     })
-    const prior = InternalHooks.step
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'create:copying') resolveCopying()
-    }
-    try {
-      const first = createBundle(prepared({ livePath: live, directory }))
-      await copying
-      const second = createBundle(prepared({ livePath: live, directory, lockTimeoutMs: 5_000 }))
-      const [one, two] = await within(Promise.all([first, second]), 10_000, 'overlapping creates')
-      assert.notEqual(one.name, two.name)
-      assert.equal(listBundles(directory).length, 2)
-    } finally {
-      InternalHooks.step = prior
-    }
+    })
+    const first = createBundle(prepared({ livePath: live, directory }))
+    await copying
+    const second = createBundle(prepared({ livePath: live, directory, lockTimeoutMs: 5_000 }))
+    const [one, two] = await within(Promise.all([first, second]), 10_000, 'overlapping creates')
+    assert.notEqual(one.name, two.name)
+    assert.equal(listBundles(directory).length, 2)
   }).timeout(15_000)
 
   test('a failed check publishes nothing', async ({ assert }) => {
@@ -236,30 +233,24 @@ test.group('createBundle', (group) => {
     const directory = join(root, 'b')
     mkdirSync(directory, { mode: 0o700 })
     let readyWritten = false
-    InternalHooks.durability = (event, path) => {
+    using durabilityHook = new InternalHooks()
+    durabilityHook.onDurability((event, path) => {
       if (event === 'write' && path.endsWith('/READY')) readyWritten = true
       if (readyWritten && event === 'sync' && path === directory)
         throw new Error('post publication failure')
-    }
-    InternalHooks.step = (step) => {
+    })
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'create:cleanup') throw new Error('recursive cleanup refused')
-    }
-    try {
-      const error = await createBundle({ livePath: live, directory }).catch(
-        (caught: unknown) => caught
-      )
-      assert.match(String(error), /post publication failure/)
-      assert.match(
-        String((error as { cleanupError?: unknown }).cleanupError),
-        /recursive cleanup refused/
-      )
-      const bundles = readdirSync(directory).filter((name) => name.startsWith('bak-'))
-      assert.lengthOf(bundles, 1)
-      assert.isFalse(existsSync(join(directory, bundles[0], 'READY')))
-    } finally {
-      InternalHooks.durability = undefined
-      InternalHooks.step = undefined
-    }
+    })
+    const error = await createBundle({ livePath: live, directory }).catch(
+      (caught: unknown) => caught
+    )
+    assert.match(String(error), /post publication failure/)
+    assert.match(String(BackupErrorDetails.get(error)?.cleanupError), /recursive cleanup refused/)
+    const bundles = readdirSync(directory).filter((name) => name.startsWith('bak-'))
+    assert.lengthOf(bundles, 1)
+    assert.isFalse(existsSync(join(directory, bundles[0], 'READY')))
   })
 
   test('source close failure preserves the create error and still releases the lock', async ({
@@ -279,21 +270,21 @@ test.group('createBundle', (group) => {
       }
       originalClose.call(this)
     }
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'create:copied') throw new Error('copy interrupted')
-    }
+    })
     try {
       const error = await createBundle({ livePath: live, directory }).catch(
         (caught: unknown) => caught
       )
       assert.match(String(error), /copy interrupted/)
       assert.match(
-        String((error as { resourceCleanupErrors?: unknown[] }).resourceCleanupErrors?.[0]),
+        String(BackupErrorDetails.get(error)?.resourceCleanupErrors?.[0]),
         /source close failed/
       )
       acquireLock(directory).release()
     } finally {
-      InternalHooks.step = undefined
       prototype.close = originalClose
       if (failedHandle) originalClose.call(failedHandle)
     }
@@ -314,21 +305,19 @@ test.group('createBundle', (group) => {
       }
       originalClose.call(this)
     }
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'create:copied') throw null
-    }
+    })
     try {
       const failure = await createBundle(prepared({ livePath: live, directory })).catch(
         (error: unknown) => error
       )
       assert.instanceOf(failure, AggregateError)
       assert.deepEqual((failure as AggregateError).errors, [null, closeFailure])
-      assert.deepEqual((failure as { resourceCleanupErrors: unknown[] }).resourceCleanupErrors, [
-        closeFailure,
-      ])
+      assert.deepEqual(BackupErrorDetails.get(failure)?.resourceCleanupErrors, [closeFailure])
       assert.deepEqual(listBundles(directory), [])
     } finally {
-      InternalHooks.step = undefined
       prototype.close = originalClose
       if (source) originalClose.call(source)
     }
@@ -359,9 +348,10 @@ test.group('createBundle', (group) => {
       }
       originalClose.call(this)
     }
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'create:cleanup') throw removalFailure
-    }
+    })
     try {
       const failure = await createBundle({ livePath: live, directory }).catch(
         (error: unknown) => error
@@ -372,14 +362,13 @@ test.group('createBundle', (group) => {
         removalFailure,
         lockFailure,
       ])
-      assert.strictEqual((failure as { cleanupError: unknown }).cleanupError, removalFailure)
-      assert.deepEqual((failure as { resourceCleanupErrors: unknown[] }).resourceCleanupErrors, [
+      assert.strictEqual(BackupErrorDetails.get(failure)?.cleanupError, removalFailure)
+      assert.deepEqual(BackupErrorDetails.get(failure)?.resourceCleanupErrors, [
         sourceFailure,
         lockFailure,
       ])
       assert.deepEqual(listBundles(directory), [])
     } finally {
-      InternalHooks.step = undefined
       prototype.close = originalClose
       for (const handle of handles) originalClose.call(handle)
     }
@@ -398,24 +387,21 @@ test.group('createBundle', (group) => {
     )
     const removalFailure = new Error('recursive cleanup refused')
     let failedRemoval = false
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'create:copied') throw original
       if (step === 'create:cleanup' && failedRemoval) throw removalFailure
-    }
-    try {
-      const create = () => archive.create({ livePath }).catch((error: unknown) => error)
-      assert.strictEqual(await create(), original)
-      failedRemoval = true
-      const error = (await create()) as AggregateError & { cleanupError: unknown }
-      assert.instanceOf(error, AggregateError)
-      assert.notStrictEqual(error, original)
-      assert.strictEqual(error.errors[0], original)
-      assert.deepEqual(error.errors.slice(1), [removalFailure])
-      assert.strictEqual(error.cleanupError, removalFailure)
-      assert.isFalse(Object.hasOwn(original, 'cleanupError'))
-    } finally {
-      InternalHooks.step = undefined
-    }
+    })
+    const create = () => archive.create({ livePath }).catch((error: unknown) => error)
+    assert.strictEqual(await create(), original)
+    failedRemoval = true
+    const error = (await create()) as AggregateError
+    assert.instanceOf(error, AggregateError)
+    assert.notStrictEqual(error, original)
+    assert.strictEqual(error.errors[0], original)
+    assert.deepEqual(error.errors.slice(1), [removalFailure])
+    assert.strictEqual(BackupErrorDetails.get(error)?.cleanupError, removalFailure)
+    assert.isFalse(Object.hasOwn(original, 'cleanupError'))
   })
 
   for (const stage of ['checkpoint', 'migration journal', 'close'] as const) {
@@ -464,9 +450,7 @@ test.group('createBundle', (group) => {
         } else {
           assert.instanceOf(error, AggregateError)
           assert.deepEqual((error as AggregateError).errors, [primary, closeFailure])
-          assert.deepEqual((error as { resourceCleanupErrors: unknown[] }).resourceCleanupErrors, [
-            closeFailure,
-          ])
+          assert.deepEqual(BackupErrorDetails.get(error)?.resourceCleanupErrors, [closeFailure])
         }
         assert.deepEqual(archive.list(), [])
         archive.acquireLock().release()
@@ -508,10 +492,10 @@ test.group('createBundle', (group) => {
     try {
       const failure: unknown = await archive.create({ livePath }).catch((error: unknown) => error)
       assert.instanceOf(failure, AggregateError)
-      const aggregate = failure as AggregateError & { resourceCleanupErrors: unknown[] }
+      const aggregate = failure as AggregateError
       assert.strictEqual(aggregate.errors[0], false)
       assert.strictEqual(aggregate.errors[1], closeFailure)
-      assert.deepEqual(aggregate.resourceCleanupErrors, aggregate.errors)
+      assert.deepEqual(BackupErrorDetails.get(aggregate)?.resourceCleanupErrors, aggregate.errors)
       assert.equal(archive.verify().name, archive.list()[0]?.name)
     } finally {
       prototype.exec = originalExec
@@ -560,7 +544,8 @@ test.group('createBundle', (group) => {
       }
       originalClose.call(this)
     }
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step !== 'create:cleanup') return
       try {
         new BackupArchive(directory).prune({ keep: 1, lockTimeoutMs: 50 })
@@ -568,24 +553,20 @@ test.group('createBundle', (group) => {
         pruneFailure = error
       }
       throw new Error('recursive cleanup refused')
-    }
+    })
     try {
       const error = await createBundle({ livePath: live, directory }).catch(
         (caught: unknown) => caught
       )
       assert.instanceOf(error, AggregateError)
       assert.match(String((error as AggregateError).errors[0]), /native close failed/)
-      assert.match(
-        String((error as { cleanupError?: unknown }).cleanupError),
-        /recursive cleanup refused/
-      )
+      assert.match(String(BackupErrorDetails.get(error)?.cleanupError), /recursive cleanup refused/)
       assert.match(String(pruneFailure), /is locked by an operation on this event loop/)
       assert.equal(code(pruneFailure), 'E_BACKUP_LOCKED')
       assert.deepEqual(listBundles(directory), [])
       assert.throws(() => verifyBundle(directory), /no READY bundle/)
       acquireLock(directory).release()
     } finally {
-      InternalHooks.step = undefined
       prototype.close = originalClose
       if (failedHandle) originalClose.call(failedHandle)
     }
@@ -597,21 +578,18 @@ test.group('createBundle', (group) => {
     const directory = join(root, 'b')
     const primary = Object.freeze(new Error('copy interrupted'))
     const cleanupFailure = new Error('recursive cleanup refused')
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'create:copied') throw primary
       if (step === 'create:cleanup') throw cleanupFailure
-    }
-    try {
-      const failure = await createBundle(prepared({ livePath, directory })).catch(
-        (error: unknown) => error
-      )
-      assert.instanceOf(failure, AggregateError)
-      assert.deepEqual((failure as AggregateError).errors, [primary, cleanupFailure])
-      assert.strictEqual((failure as { cleanupError: unknown }).cleanupError, cleanupFailure)
-      acquireLock(directory).release()
-    } finally {
-      InternalHooks.step = undefined
-    }
+    })
+    const failure = await createBundle(prepared({ livePath, directory })).catch(
+      (error: unknown) => error
+    )
+    assert.instanceOf(failure, AggregateError)
+    assert.deepEqual((failure as AggregateError).errors, [primary, cleanupFailure])
+    assert.strictEqual(BackupErrorDetails.get(failure)?.cleanupError, cleanupFailure)
+    acquireLock(directory).release()
   })
 
   test('non-Error work and recursive cleanup failures both remain observable', async ({
@@ -620,21 +598,18 @@ test.group('createBundle', (group) => {
     const live = join(root, 'live.db')
     makeLiveDatabase(live).close()
     const directory = join(root, 'b')
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'create:copied') throw null
       if (step === 'create:cleanup') throw 0
-    }
-    try {
-      const failure = await createBundle(prepared({ livePath: live, directory })).catch(
-        (error: unknown) => error
-      )
-      assert.instanceOf(failure, AggregateError)
-      assert.deepEqual((failure as AggregateError).errors, [null, 0])
-      assert.isTrue(Object.hasOwn(failure as object, 'cleanupError'))
-      assert.equal((failure as { cleanupError: unknown }).cleanupError, 0)
-    } finally {
-      InternalHooks.step = undefined
-    }
+    })
+    const failure = await createBundle(prepared({ livePath: live, directory })).catch(
+      (error: unknown) => error
+    )
+    assert.instanceOf(failure, AggregateError)
+    assert.deepEqual((failure as AggregateError).errors, [null, 0])
+    assert.isTrue(Object.hasOwn(failure as object, 'cleanupError'))
+    assert.equal(BackupErrorDetails.get(failure)?.cleanupError, 0)
   })
 
   test('readDatabaseIntegrityProblem reports page corruption', async ({ assert }) => {

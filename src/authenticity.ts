@@ -10,20 +10,29 @@ function isEd25519Key(key: unknown, type: 'public' | 'private'): key is KeyObjec
   return key instanceof KeyObject && key.type === type && key.asymmetricKeyType === 'ed25519'
 }
 
-export function assertArchiveAuthenticity(authenticity?: ArchiveAuthenticity): void {
-  if (authenticity === undefined) return
+type AuthenticityCapability =
+  | { mode: 'unsigned' }
+  | { mode: 'verify_only'; verificationKey: KeyObject }
+  | { mode: 'sign_and_verify'; verificationKey: KeyObject; signingKey: KeyObject }
+
+export function resolveArchiveAuthenticity(
+  authenticity?: ArchiveAuthenticity
+): AuthenticityCapability {
+  if (authenticity === undefined) return { mode: 'unsigned' }
   const { verificationKey, signingKey } = authenticity ?? {}
   if (!isEd25519Key(verificationKey, 'public')) {
     throw new InvalidArgumentsException('backup authenticity requires an Ed25519 public key')
   }
+  if (signingKey === undefined) return { mode: 'verify_only', verificationKey }
   if (
-    signingKey !== undefined &&
-    (!isEd25519Key(signingKey, 'private') || !createPublicKey(signingKey).equals(verificationKey))
+    !isEd25519Key(signingKey, 'private') ||
+    !createPublicKey(signingKey).equals(verificationKey)
   ) {
     throw new InvalidArgumentsException(
       'backup authenticity signing key must be the matching Ed25519 private key'
     )
   }
+  return { mode: 'sign_and_verify', verificationKey, signingKey }
 }
 
 export function assertManifestSignature(

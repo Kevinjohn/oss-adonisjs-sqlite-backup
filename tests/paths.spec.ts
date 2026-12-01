@@ -55,7 +55,6 @@ test.group('kernel-faithful paths', (group) => {
   group.each.setup(() => {
     ;({ root, cleanup } = createTemporaryRoot())
     return () => {
-      InternalHooks.step = undefined
       cleanup()
     }
   })
@@ -208,12 +207,13 @@ test.group('kernel-faithful paths', (group) => {
     await createBundle(prepared({ livePath: live, directory }))
     mkdirSync(join(root, 'stage'))
     mkdirSync(join(root, 'elsewhere'))
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'restore:checked') {
         renameSync(join(root, 'stage'), join(root, 'stage-old'))
         symlinkSync(join(root, 'elsewhere'), join(root, 'stage'))
       }
-    }
+    })
     assert.equal(
       await readBackupErrorCode(() =>
         prepareRestore({ directory, target: join(root, 'stage', 's.db'), livePath: live })
@@ -229,12 +229,13 @@ test.group('kernel-faithful paths', (group) => {
     const directory = join(root, 'b')
     await createBundle(prepared({ livePath: live, directory }))
     const target = join(root, 's.db')
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'restore:copied') {
         unlinkSync(target)
         writeFileSync(target, 'someone else')
       }
-    }
+    })
     assert.equal(
       await readBackupErrorCode(() => prepareRestore({ directory, target, livePath: live })),
       'E_BACKUP_INVALID'
@@ -450,7 +451,8 @@ test.group('kernel-faithful paths', (group) => {
     await createBundle(prepared({ livePath: live, directory }))
     mkdirSync(join(root, 'stage'))
     mkdirSync(join(root, 'elsewhere'))
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'restore:checked') {
         renameSync(join(root, 'stage'), join(root, 'stage-real'))
         symlinkSync(join(root, 'elsewhere'), join(root, 'stage'))
@@ -459,7 +461,7 @@ test.group('kernel-faithful paths', (group) => {
         unlinkSync(join(root, 'stage'))
         renameSync(join(root, 'stage-real'), join(root, 'stage'))
       }
-    }
+    })
     assert.equal(
       await readBackupErrorCode(() =>
         prepareRestore({ directory, target: join(root, 'stage', 's.db'), livePath: live })
@@ -477,12 +479,13 @@ test.group('kernel-faithful paths', (group) => {
     await createBundle(prepared({ livePath: live, directory }))
     mkdirSync(join(root, 'stage'))
     mkdirSync(join(root, 'elsewhere'))
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'restore:copied') {
         renameSync(join(root, 'stage'), join(root, 'stage-real'))
         symlinkSync(join(root, 'elsewhere'), join(root, 'stage'))
       }
-    }
+    })
     assert.equal(
       await readBackupErrorCode(() =>
         prepareRestore({ directory, target: join(root, 'stage', 's.db'), livePath: live })

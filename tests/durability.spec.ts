@@ -8,6 +8,7 @@ import { dirname, join, relative } from 'node:path'
 import { createBundle, listBundleDirectoryNames, listBundles } from '../src/bundles.ts'
 import { prepareDirectory } from '../src/directory.ts'
 import { writeAll } from '../src/fs.ts'
+import { BackupErrorDetails } from '../src/errors.ts'
 import { InternalHooks } from '../src/internal_hooks.ts'
 import { pruneBundles } from '../src/prune.ts'
 import { prepareRestore } from '../src/restore.ts'
@@ -21,11 +22,12 @@ test.group('durability', (group) => {
   group.each.setup(() => {
     ;({ root, cleanup } = createTemporaryRoot())
     events = []
-    InternalHooks.durability = (event, path) => {
+    const durabilityHook = new InternalHooks()
+    durabilityHook.onDurability((event, path) => {
       events.push(`${event} ${relative(root, path).replace(/bak-utc-[\d-]+/, 'BUNDLE')}`)
-    }
+    })
     return () => {
-      InternalHooks.durability = undefined
+      durabilityHook[Symbol.dispose]()
       cleanup()
     }
   })
@@ -59,9 +61,11 @@ test.group('durability', (group) => {
     const offsets: number[] = []
     let manifestPath: string | undefined
 
-    InternalHooks.step = (step, path) => {
+    using stepHook = new InternalHooks()
+
+    stepHook.onStep((step, path) => {
       if (step === 'create:checked') manifestPath = join(dirname(path), MANIFEST)
-    }
+    })
     fs.writeSync = (
       fd: number,
       data: string | NodeJS.ArrayBufferView,
@@ -88,7 +92,6 @@ test.group('durability', (group) => {
       assert.deepEqual(offsets, [0, 5])
       assert.deepEqual(listBundleDirectoryNames(directory), [])
     } finally {
-      InternalHooks.step = undefined
       fs.writeSync = originalWrite
       syncBuiltinESMExports()
     }
@@ -107,9 +110,11 @@ test.group('durability', (group) => {
     const cleanupError = new Error('could not remove READY')
     const originalUnlink = fs.unlinkSync
 
-    InternalHooks.durability = (event, path) => {
+    using durabilityHook = new InternalHooks()
+
+    durabilityHook.onDurability((event, path) => {
       if (event === 'sync' && fs.existsSync(join(path, 'READY'))) throw syncError
-    }
+    })
     fs.unlinkSync = (path) => {
       if (String(path).endsWith('/READY')) throw cleanupError
       originalUnlink(path)
@@ -120,8 +125,9 @@ test.group('durability', (group) => {
         () => assert.fail('expected bundle creation to fail'),
         (error: unknown) => error
       )
-      assert.strictEqual(failure, syncError)
-      assert.strictEqual((failure as { cleanupError?: unknown }).cleanupError, cleanupError)
+      assert.strictEqual((failure as AggregateError).cause, syncError)
+      assert.deepEqual((failure as AggregateError).errors, [syncError, cleanupError])
+      assert.strictEqual(BackupErrorDetails.get(failure)?.cleanupError, cleanupError)
       assert.lengthOf(listBundles(directory), 1)
     } finally {
       fs.unlinkSync = originalUnlink
@@ -147,13 +153,14 @@ test.group('durability', (group) => {
   }) => {
     const directory = join(root, 'nested', 'backups')
     let secondStarted = false
-    InternalHooks.durability = (event, path) => {
+    using durabilityHook = new InternalHooks()
+    durabilityHook.onDurability((event, path) => {
       events.push(`${event} ${relative(root, path)}`)
       if (event === 'sync' && path === root && !secondStarted) {
         secondStarted = true
         prepareDirectory(directory)
       }
-    }
+    })
     prepareDirectory(directory)
     assert.isTrue(secondStarted)
     assert.deepEqual(events, ['sync ', 'sync nested', 'sync nested'])

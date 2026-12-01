@@ -1,6 +1,7 @@
 import { Exception } from '@adonisjs/core/exceptions'
 import type { BackupErrorCode } from './types.ts'
 
+export { BackupErrorDetails } from './backup_error_details.ts'
 export type { BackupErrorCode }
 
 /** A backup lock is held by another operation. Retry later. */
