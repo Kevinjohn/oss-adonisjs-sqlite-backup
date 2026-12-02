@@ -4,7 +4,7 @@ As a host operator, I want to retain the newest verified recovery points and rem
 
 **Status:** Operator; current Ace and public service and standalone archive operation.
 **Access:** Operator with write access to the private configured backup root or the standalone archive root.
-**Entry:** `node ace db:backup prune [--keep n]`, `backup.prune({ keep? })`, `archive.prune({ keep, lockTimeoutMs? })`, or the corresponding `pruneCooperatively` method.
+**Entry:** `node ace db:backup prune [--keep n]`, `backup.prune({ keep? })`, `archive.prune({ keep, lockTimeoutMs? })`, or the corresponding `pruneCooperatively` method with the same options.
 **Documentation:** [Command behaviour](../../README.md#commands), [startup scheduling](../../README.md#service-and-configuration).
 **Source:** [DbBackup.run](../../commands/db_backup.ts), [SqliteBackup.prune](../../src/sqlite_backup.ts), [BackupArchive.prune](../../src/backup_archive.ts), [pruneBundles](../../src/prune.ts).
 **Coverage:** [Prune tests](../../tests/prune.spec.ts), [lock tests](../../tests/lock.spec.ts).
@@ -22,27 +22,29 @@ As a host operator, I want to retain the newest verified recovery points and rem
 - It touches only directories matching the bundle naming pattern. Ace warns about invalid publications and removal failures and exits nonzero when either occurs.
 - Ace prune always uses the configured root; `--directory` is not accepted. If root disappears, it is not recreated during prune.
 
-- The standalone method requires `keep`, defaults `lockTimeoutMs` to 0 and uses the archive instance’s directory. The host chooses an archive that excludes the live database. Both API methods return `removed`, `abandoned` and `failed` lists. The configured service also rejects a root containing a resolvable live database. [Archive method](../../src/backup_archive.ts), [retention scan](../../src/prune.ts), [service](../../src/sqlite_backup.ts)
-- The async methods wait cooperatively for the lock and yield to the event loop before each full verification while retaining the lock. Each individual bundle is checked synchronously.
+- The standalone method requires `keep`, defaults `lockTimeoutMs` to 0 and uses the archive instance’s directory. The host chooses an archive that excludes the live database. The synchronous API returns `PruneResult` directly. Await the cooperative API for the same `removed`, `abandoned` and `failed` lists. The configured service also rejects a root containing a resolvable live database. [Archive method](../../src/backup_archive.ts), [retention scan](../../src/prune.ts), [service](../../src/sqlite_backup.ts)
+- Ace uses the synchronous service method. Synchronous acquisition fails immediately for a holder on the same event loop and may block while waiting for an external holder. The cooperative methods retry lock contention asynchronously within the timeout and yield before each full verification of a candidate with a regular READY file. Directory enumeration, individual bundle checks, deletion and final sync are synchronous. Both modes hold the same archive lock through verification, removal and final sync.
 - A fatal failure after the archive may have changed carries observed progress. A lock release failure after a successful scan and removal pass also carries progress, even when there were no removals. Read it with `errors.BackupErrorDetails.get(error)?.pruneProgress`. When recording progress, prune preserves a native Error or wraps another thrown value in `errors.E_BACKUP_PRUNE_FAILURE` with that value as its `cause`. Ace reports observed removals and per-item failures. An archive sync failure also triggers a warning that removal durability is unconfirmed. [Error diagnostics](../REFERENCE.md#error-diagnostics)
 
 ## User flow
 
 ```mermaid
 flowchart TD
-    A["Operator runs db:backup prune"] --> B["Choose keep count or configured default"]
+    A["Run Ace prune or call the synchronous prune method"] --> B["Choose keep count or configured default"]
+    AP["Call and await cooperative prune"] --> B
     B --> C{"Valid keep count, safe existing root and lock acquired?"}
     C -->|No| D["Report refusal or lock error"]
     C -->|Yes| V["Classify candidates and check published bundles under the configured verification policy"]
-    V -->|Unexpected operational failure| X1["Report error and leave all directories in place"]
+    V -->|Unexpected operational failure| X1["Attempt lock release and report error without removing bundle directories"]
     V -->|Scan complete| K["Keep invalid publications in place and reserve slots for the newest verified bundles"]
     K --> E["Attempt older verified removals, then unfinished removals"]
-    E -->|Unexpected deletion error| X["Report error and observed progress; exit nonzero"]
-    E -->|Completed; local permission failures recorded| S{"Archive sync and lock release succeed?"}
+    E -->|Unexpected deletion error| FS["Stop removing, attempt any required archive sync and release"]
+    FS --> X["Report error and any recorded progress; Ace exits nonzero"]
+    E -->|Completed; local permission failures recorded| S{"Required archive sync and lock release succeed?"}
     S -->|No| X
     S -->|Yes| F{"Any invalid bundle or removal failure?"}
-    F -->|Yes| G["Warn for each bundle and exit nonzero"]
-    F -->|No| H["Report removed and abandoned counts"]
+    F -->|Yes| G["Return failures to API caller; Ace warns and exits nonzero"]
+    F -->|No| H["Return result to API caller or log counts in Ace"]
 ```
 
 ## Code flow
@@ -51,21 +53,27 @@ Scope: prune through locked directory selection and unpublication/removal.
 
 ```mermaid
 flowchart TD
-    A["DbBackup.run validates any explicit keep flag"] -->|Valid or omitted| B["SqliteBackup.prune({keep})"]
-    A -->|Invalid| X0["Report refusal before scanning or removing bundles"]
-    B --> B1["Resolve configured root; refuse if it contains resolvable live path; pass configured authenticity"]
-    B1 -->|Refused| X0
-    B1 -->|Accepted| C["pruneBundles"]
-    S0["BackupArchive.prune passes keep, lock timeout, instance directory and authenticity"] --> C
-    AS["pruneCooperatively from the service or archive"] --> D
-    C --> D["Validate keep and assertDirectory, then acquireLock or await waitForArchiveLock"]
-    D -->|Invalid keep, unsafe or missing root, or lock failure| X0
-    D -->|Lock acquired| E["listBundleDirectoryNames in name order"]
+    A["DbBackup.run validates explicit keep flag and calls SqliteBackup.prune"] -->|Valid or omitted| B
+    A -->|Invalid| X0["Refuse before scanning or removing bundles"]
+    A1["Host calls SqliteBackup.prune or pruneCooperatively"] --> B
+    B["SqliteBackup resolves configured root, rejects a resolvable live source inside it and supplies configured defaults"]
+    B -->|Refused| X0
+    S0["BackupArchive passes instance directory and authenticity, required keep and optional lockTimeoutMs"] --> D
+    B -->|Accepted| D["resolvePruneInput validates keep and private existing root"]
+    D -->|Refused| X0
+    D -->|Synchronous pruneBundles| LK["acquireLock with caller or configured timeout"]
+    D -->|Cooperative pruneBundlesCooperatively| AK["await waitForArchiveLock with caller or configured timeout"]
+    LK -->|Lock error| X0
+    AK -->|Lock error| X0
+    LK -->|Acquired| E
+    AK -->|Acquired| E["pruneLockedArchive enumerates listBundleDirectoryNames in name order"]
     E --> L{"Inspect next READY marker with lstatSync"}
     L -->|Missing| U["Track unfinished"]
     L -->|Malformed| N["Record in failed and preserve"]
-    L -->|Regular file| P0["Yield to the event loop in async prune"]
-    P0 --> V["checkBundleForRetention authenticates manifest when configured and validates format-1 content"]
+    L -->|Regular file| P0{"Which caller advances the generator?"}
+    P0 -->|Synchronous| V
+    P0 -->|Cooperative| AS["await setImmediate while retaining lock"]
+    AS --> V["checkBundleForRetention synchronously authenticates when configured and validates format-1 content"]
     V -->|Recognized content or authentication failure| N
     V -->|Verified| W["Track verified"]
     U --> L
@@ -83,9 +91,10 @@ flowchart TD
     H -->|Success| HR["Push name into the supplied result list"]
     HR --> G
     H -->|Permission failure during unlink or removal| Y["Record in failed and continue"]
-    H -->|Unexpected deletion or bundle sync error| S["Sync archive if unpublished or recursive removal started"]
+    H -->|Unexpected deletion or bundle sync error| FX["Stop further deletion and record fatal error"]
+    FX --> S
     Y --> G
-    G -->|Both loops complete| S
+    G -->|Both loops complete| S["Sync archive if unpublished or recursive removal started"]
     S --> I["Attempt lock release"]
     I -->|Fatal error| T["Combine operation and cleanup failures if both occurred"]
     T --> P{"Archive may have changed, or lock release failed alone?"}
@@ -99,4 +108,4 @@ flowchart TD
     J -->|API| R["Return result to host"]
 ```
 
-**Code references:** [command](../../commands/db_backup.ts), [service](../../src/sqlite_backup.ts), [pruneBundles](../../src/prune.ts), [bundle verification](../../src/bundles.ts), [SQLite checks](../../src/checks.ts), [lock](../../src/lock.ts), [prune tests](../../tests/prune.spec.ts).
+**Code references:** [command](../../commands/db_backup.ts), [service](../../src/sqlite_backup.ts), [prune drivers and locked scan](../../src/prune.ts), [standalone archive](../../src/backup_archive.ts), [filesystem sync](../../src/fs.ts), [bundle verification](../../src/bundles.ts), [SQLite checks](../../src/checks.ts), [lock](../../src/lock.ts), [prune tests](../../tests/prune.spec.ts).

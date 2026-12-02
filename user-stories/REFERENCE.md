@@ -5,7 +5,7 @@ Release v0.6.0 includes the standalone API and the `/testing` module. See
 
 ## Source baseline and scope
 
-Full catalogue baseline: [`05250e24b8402518a1d35eceab3394709d8caa39`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/commit/05250e24b8402518a1d35eceab3394709d8caa39). Inventory covers Ace operations/options, config and provider, the container service, standalone exports, file/database effects, and operational documentation. Test links identify supporting scenarios; they do not imply execution.
+Full catalogue baseline: [`a56c777db0d442b6e491c15e338ea03e3c42d742`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/commit/a56c777db0d442b6e491c15e338ea03e3c42d742). Inventory covers Ace operations/options, config and provider, the container service, standalone exports, file/database effects, and operational documentation. Test links identify supporting scenarios; they do not imply execution.
 
 ## Roles and boundaries
 
@@ -32,7 +32,7 @@ The package exposes commands and APIs, not a graphical application workflow. `re
 | Upgrade                | [DbUpgrade.run](../commands/db_upgrade.ts), [command loader](../commands/main.ts)                                                          | [preMigrationBackupDirectory](../src/upgrade.ts), [createBundle](../src/bundles.ts)       |
 | Operator preconditions | [package index](../index.ts)                                                                                                               | [OperatorDatabase](../src/operator.ts)                                                    |
 | Test service overrides | [fakeSqliteBackup](../src/testing/main.ts), [provider](../providers/sqlite_backup_provider.ts)                                             | [Proxy registry](../src/backup_fakes.ts), [disposable scope](../src/backup_fake_scope.ts) |
-| Prune                  | [SqliteBackup.prune](../src/sqlite_backup.ts), [BackupArchive.prune](../src/backup_archive.ts)                                             | [pruneBundles](../src/prune.ts)                                                           |
+| Prune                  | [SqliteBackup.prune](../src/sqlite_backup.ts), [BackupArchive.prune](../src/backup_archive.ts)                                             | [synchronous and cooperative drivers](../src/prune.ts)                                    |
 
 Standalone exports are in [the package index](../index.ts). The package root and `/types` expose `NativeDatabase`, `DirectoryLock` and `BackupErrorCode` from [the shared types module](../src/types.ts). The [error module](../src/errors.ts) lists the recognised codes used by Ace. The [README](../README.md) is the user-facing contract for limitations, error codes and the fact that restore is preparation only.
 
@@ -125,4 +125,4 @@ the native `AggregateError.errors` array for the failures in observation order.
 that group and others cannot write. List and default verify require a directory and read access
 without that mode restriction. The standalone lock helper leaves root privacy to the caller.
 
-The [README limits](../README.md#limits) require a local filesystem for the SQLite lock and trusted parent directories for backup/restore paths. Linux is tested; Windows is unsupported because directory fsync is required. `createBundle` awaits the native backup and performs synchronous file and integrity checks. Run it as operator work outside a web request. A plain filesystem SQLite path is required; in-memory and `file:` URI sources are refused. No runtime platform or recovery verification is claimed by this catalogue.
+The [README limits](../README.md#limits) require a local filesystem for the SQLite lock and trusted parent directories for backup/restore paths. Linux is tested; Windows is unsupported because directory fsync is required. `createBundle` awaits the native backup and performs synchronous file and integrity checks. Run it as operator work outside a web request. Ace prune and the synchronous APIs run the scan and deletion without yielding. The cooperative API waits asynchronously for the archive lock and yields before each eligible bundle verification. Each check and the removal pass still run synchronously. See [retention](prune-bundles/us-op-05-prune-bundles.md). A plain filesystem SQLite path is required; in-memory and `file:` URI sources are refused. No runtime platform or recovery verification is claimed by this catalogue.
