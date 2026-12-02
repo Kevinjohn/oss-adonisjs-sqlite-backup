@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-02
+
+- Refresh the user-story catalogue against the current implementation.
+
 ## 0.8.0 - 2026-12-01
 
 - Add opt-in Ed25519 authentication for backup manifests, including `db:upgrade` snapshots.
