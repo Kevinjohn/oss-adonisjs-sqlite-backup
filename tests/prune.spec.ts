@@ -15,9 +15,10 @@ import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { mock } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { createBundle, listBundles, verifyBundle } from '../src/bundles.ts'
 import { defineConfig } from '../src/define_config.ts'
-import { errors } from '../index.ts'
+import { BackupArchive, errors } from '../index.ts'
 import { InternalHooks } from '../src/internal_hooks.ts'
 import { acquireLock } from '../src/lock.ts'
 import { pruneBundles } from '../src/prune.ts'
@@ -25,6 +26,7 @@ import { SqliteBackup } from '../src/sqlite_backup.ts'
 import {
   failDirectorySync,
   makeLiveDatabase,
+  overwrite,
   startChild,
   stopChild,
   createTemporaryRoot,
@@ -74,6 +76,63 @@ test.group('pruneBundles', (group) => {
     assert.isTrue(existsSync(join(directory, 'not-a-bundle')))
     assert.isTrue(existsSync(join(directory, 'bak-utc-20010101-000000-001')))
     assert.isTrue(existsSync(live))
+  })
+
+  test('async prune lets the event loop run between real checks while keeping the writer lock', async ({
+    assert,
+  }) => {
+    const [excess, retained, damaged] = await createMany(3)
+    const damagedPath = join(directory, damaged!, 'db.sqlite')
+    chmodSync(damagedPath, 0o600)
+    overwrite(damagedPath, 0, 'bad header')
+
+    const archive = new BackupArchive(directory)
+    const events: string[] = []
+    let observation: Promise<{ visible: string[]; createOutcome: unknown }> | undefined
+    // The test observes the real native pragma through better-sqlite3's runtime prototype.
+    const prototype = Database.prototype as {
+      pragma(this: { name: string }, sql: string): unknown
+    }
+    const originalPragma = prototype.pragma
+    const pragma = mock.method(prototype, 'pragma', function (this: { name: string }, sql: string) {
+      const result = originalPragma.call(this, sql)
+      if (sql === 'integrity_check' && this.name === join(directory, excess!, 'db.sqlite')) {
+        events.push('checked oldest')
+        observation = setImmediate().then(async () => {
+          events.push('event loop callback')
+          const visible = archive.list().map(({ name }) => name)
+          const createOutcome = await archive.create({ livePath: live }).catch((error: unknown) => {
+            // The attempted writer must report the lock conflict to the caller.
+            return error
+          })
+          return { visible, createOutcome }
+        })
+      }
+      if (sql === 'integrity_check' && this.name === join(directory, retained!, 'db.sqlite')) {
+        events.push('checked retained')
+      }
+      return result
+    })
+    let result
+    try {
+      result = await archive.pruneCooperatively({ keep: 1 })
+    } finally {
+      pragma.mock.restore()
+    }
+
+    const duringCheck = await observation
+    assert.deepEqual(events, ['checked oldest', 'event loop callback', 'checked retained'])
+    assert.deepEqual(duringCheck?.visible, [excess, retained, damaged])
+    assert.instanceOf(duringCheck?.createOutcome, errors.E_BACKUP_LOCKED)
+    assert.deepEqual(result.removed, [excess])
+    assert.deepEqual(
+      result.failed.map(({ name }) => name),
+      [damaged]
+    )
+    assert.match(result.failed[0]!.reason, /checksum does not match manifest/)
+    assert.equal(archive.verify(retained).name, retained)
+    assert.isTrue(existsSync(join(directory, damaged!, 'READY')))
+    archive.acquireLock().release()
   })
 
   test('counts only verified recovery points and retains invalid publications for diagnosis', async ({
@@ -159,7 +218,7 @@ test.group('pruneBundles', (group) => {
     acquireLock(directory).release()
   })
 
-  test('preserves verified recovery points when SQLite reports an operational I/O error', async ({
+  test('cooperative prune preserves verified recovery points when SQLite reports an operational I/O error', async ({
     assert,
   }) => {
     const names = await createMany(3)
@@ -175,9 +234,10 @@ test.group('pruneBundles', (group) => {
       if (this.name === database && sql === 'integrity_check') throw readError
       return originalPragma.call(this, sql)
     }
+    const archive = new BackupArchive(directory)
     let failure: unknown
     try {
-      pruneBundles({ directory, keep: 1 })
+      await archive.pruneCooperatively({ keep: 1 })
     } catch (error) {
       failure = error
     } finally {
@@ -462,7 +522,7 @@ test.group('pruneBundles', (group) => {
     assert.isTrue(existsSync(join(directory, interrupted)))
   })
 
-  test('configured prune protects a live file in an unfinished bundle', ({ assert }) => {
+  test('configured prune protects a live file in an unfinished bundle', async ({ assert }) => {
     const unfinished = join(directory, 'bak-utc-20010101-000000-000')
     mkdirSync(unfinished, { recursive: true })
     const source = join(unfinished, 'live.db')
@@ -480,6 +540,7 @@ test.group('pruneBundles', (group) => {
       refused = error
     }
     assert.propertyVal(refused as object, 'code', 'E_BACKUP_UNSAFE')
+    await assert.rejects(() => service.pruneCooperatively(), errors.E_BACKUP_UNSAFE)
     assert.isTrue(existsSync(source))
   })
 
@@ -487,6 +548,31 @@ test.group('pruneBundles', (group) => {
     const names = await createMany(2)
     const service = new SqliteBackup(defineConfig({ directory }), undefined)
     assert.deepEqual(service.prune({ keep: 1 }).removed, names.slice(0, 1))
+  })
+
+  test('configured async prune waits for the current lock holder and uses the configured keep', async ({
+    assert,
+  }) => {
+    const names = await createMany(3)
+    const service = new SqliteBackup({ directory, keep: 2, lockTimeoutMs: 2_000 }, undefined)
+    const holder = acquireLock(directory)
+    const pruning = service.pruneCooperatively()
+    // The holder must be released by the same event loop that started pruning.
+    await setImmediate()
+    try {
+      assert.deepEqual(
+        listBundles(directory).map(({ name }) => name),
+        names
+      )
+    } finally {
+      holder.release()
+    }
+
+    assert.deepEqual(await pruning, { removed: names.slice(0, 1), abandoned: [], failed: [] })
+    assert.deepEqual(
+      listBundles(directory).map(({ name }) => name),
+      names.slice(1)
+    )
   })
 
   for (const code of ['EACCES', 'EIO']) {

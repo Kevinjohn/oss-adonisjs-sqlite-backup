@@ -186,7 +186,7 @@ test.group('archive authenticity', (group) => {
   }) => {
     const previous = await signer.create({ livePath })
     const newerUnsigned = await unsigned.create({ livePath })
-    const result = verifier.prune({ keep: 1 })
+    const result = await verifier.pruneCooperatively({ keep: 1 })
     assert.deepEqual(result.removed, [])
     assert.lengthOf(result.failed, 1)
     assert.equal(result.failed[0]?.name, newerUnsigned.name)

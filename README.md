@@ -83,13 +83,19 @@ if (backup.config.directory) {
   backup.checkSource()
   backup.prepareDirectory()
   // On an unsigned backup host or a host with both signing and verification keys,
-  // schedule backup.create() followed by backup.prune() outside web requests.
+  // schedule await backup.create() followed by await backup.pruneCooperatively().
 }
 ```
 
 For apps without a booted AdonisJS container, instantiate `new BackupArchive('storage/backups')`
 from `@kevinjohn/adonisjs-sqlite-backup`. For the standalone `archive.create()` method, use
 `migrationsTable` to override `adonis_schema`. See the [programmatic backup guide](user-stories/integration/us-int-01-programmatic-backups.md).
+
+For maintenance scheduled in the web process, use `await backup.pruneCooperatively()` or
+`await archive.pruneCooperatively({ keep: 7 })` to let the event loop run between bundle checks.
+Each individual bundle check and the removal pass still run synchronously. The archive lock
+stays held throughout the scan and removal. The configured service uses the same `keep` and
+`lockTimeoutMs` settings for both prune methods.
 
 ### Authenticating off-host backups
 
@@ -171,7 +177,8 @@ Override service methods with `using fake = await fakeSqliteBackup(app, { list: 
   verify can read those roots. `prepareDirectory()` sets the root to `0700`.
 - **Run outside HTTP requests.** Bundle creation awaits the native online backup, then performs
   synchronous filesystem and database integrity checks. Pruning performs those checks for each
-  `READY` bundle under the archive lock. Run both operations via Ace or a scheduled worker.
+  `READY` bundle under the archive lock. Use Ace or a separate worker when even one synchronous
+  bundle check would cause unacceptable request latency.
 - **Retention counts verified bundles.** Pruning records recognized content and signature failures and leaves those bundles in place for
   inspection. Ace exits nonzero when it reports a bundle failure. An unrecognized operational error,
   such as a disk read failure during verification, aborts the scan before removal begins.

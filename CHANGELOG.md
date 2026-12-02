@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add `pruneCooperatively()` to the configured backup service and standalone archive. It yields to the
+  event loop between bundle verifications and holds the archive lock throughout. Each individual
+  bundle check remains synchronous.
+
 ## 0.9.1 - 2026-12-02
 
 - Ship the corrected v0.9.0 API documentation and user stories covering

@@ -7,7 +7,7 @@ import { once } from 'node:events'
 import { linkSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BackupErrorDetails } from '../src/errors.ts'
-import { acquireCreateLock, acquireLock } from '../src/lock.ts'
+import { acquireLock, waitForArchiveLock } from '../src/lock.ts'
 import { startChild, stopChild, createTemporaryRoot } from './helpers.ts'
 
 test.group('Directory lock', () => {
@@ -357,7 +357,7 @@ test.group('Directory lock', () => {
     let holderReleased = false
     let acquiredLock: ReturnType<typeof acquireLock> | undefined
     try {
-      const acquisition = acquireCreateLock(root, 5_000).then(
+      const acquisition = waitForArchiveLock(root, 5_000).then(
         (lock) => {
           acquiredLock = lock
           return { lock } as const
@@ -433,9 +433,9 @@ test.group('Directory lock', () => {
     const holder = await startChild('lock', root, '300')
     try {
       const started = Date.now()
-      await assert.rejects(() => acquireCreateLock(root, 40), /locked/)
+      await assert.rejects(() => waitForArchiveLock(root, 40), /locked/)
       assert.isBelow(Date.now() - started, 500)
-      const waited = await acquireCreateLock(root, 5_000)
+      const waited = await waitForArchiveLock(root, 5_000)
       waited.release()
     } finally {
       await stopChild(holder)

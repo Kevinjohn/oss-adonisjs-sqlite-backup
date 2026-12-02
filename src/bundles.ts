@@ -22,7 +22,7 @@ import { E_BACKUP_INVALID, E_BACKUP_NOT_FOUND, E_BACKUP_SOURCE, E_BACKUP_UNSAFE 
 import { resolveFilesystemPath } from './paths.ts'
 import { hashFileSha256, syncPath, writeDurable } from './fs.ts'
 import { InternalHooks } from './internal_hooks.ts'
-import { acquireCreateLock } from './lock.ts'
+import { waitForArchiveLock } from './lock.ts'
 import {
   DATABASE,
   MANIFEST,
@@ -396,7 +396,7 @@ export async function createBundle(
   const directory = resolveFilesystemPath(input.directory)
   assertDirectory(directory, { requirePrivateRoot: true })
   assertSafeLayout(livePath, directory)
-  const lock = await acquireCreateLock(directory, lockTimeoutMs)
+  const lock = await waitForArchiveLock(directory, lockTimeoutMs)
   const warnings: string[] = []
   let source: NativeDatabase | undefined
   let creation: BundleCreation = { phase: 'unowned' }

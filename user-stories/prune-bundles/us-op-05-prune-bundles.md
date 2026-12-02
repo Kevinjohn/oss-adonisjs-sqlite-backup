@@ -4,7 +4,7 @@ As a host operator, I want to retain the newest verified recovery points and rem
 
 **Status:** Operator; current Ace and public service and standalone archive operation.
 **Access:** Operator with write access to the private configured backup root or the standalone archive root.
-**Entry:** `node ace db:backup prune [--keep n]`, `backup.prune({ keep? })` or `archive.prune({ keep, lockTimeoutMs? })`.
+**Entry:** `node ace db:backup prune [--keep n]`, `backup.prune({ keep? })`, `archive.prune({ keep, lockTimeoutMs? })`, or the corresponding `pruneCooperatively` method.
 **Documentation:** [Command behaviour](../../README.md#commands), [startup scheduling](../../README.md#service-and-configuration).
 **Source:** [DbBackup.run](../../commands/db_backup.ts), [SqliteBackup.prune](../../src/sqlite_backup.ts), [BackupArchive.prune](../../src/backup_archive.ts), [pruneBundles](../../src/prune.ts).
 **Coverage:** [Prune tests](../../tests/prune.spec.ts), [lock tests](../../tests/lock.spec.ts).
@@ -23,6 +23,7 @@ As a host operator, I want to retain the newest verified recovery points and rem
 - Ace prune always uses the configured root; `--directory` is not accepted. If root disappears, it is not recreated during prune.
 
 - The standalone method requires `keep`, defaults `lockTimeoutMs` to 0 and uses the archive instance’s directory. The host chooses an archive that excludes the live database. Both API methods return `removed`, `abandoned` and `failed` lists. The configured service also rejects a root containing a resolvable live database. [Archive method](../../src/backup_archive.ts), [retention scan](../../src/prune.ts), [service](../../src/sqlite_backup.ts)
+- The async methods wait cooperatively for the lock and yield to the event loop before each full verification while retaining the lock. Each individual bundle is checked synchronously.
 - A fatal failure after the archive may have changed carries observed progress. A lock release failure after a successful scan and removal pass also carries progress, even when there were no removals. Read it with `errors.BackupErrorDetails.get(error)?.pruneProgress`. When recording progress, prune preserves a native Error or wraps another thrown value in `errors.E_BACKUP_PRUNE_FAILURE` with that value as its `cause`. Ace reports observed removals and per-item failures. An archive sync failure also triggers a warning that removal durability is unconfirmed. [Error diagnostics](../REFERENCE.md#error-diagnostics)
 
 ## User flow
@@ -56,13 +57,15 @@ flowchart TD
     B1 -->|Refused| X0
     B1 -->|Accepted| C["pruneBundles"]
     S0["BackupArchive.prune passes keep, lock timeout, instance directory and authenticity"] --> C
-    C --> D["Validate keep, assertDirectory, acquireLock"]
+    AS["pruneCooperatively from the service or archive"] --> D
+    C --> D["Validate keep and assertDirectory, then acquireLock or await waitForArchiveLock"]
     D -->|Invalid keep, unsafe or missing root, or lock failure| X0
     D -->|Lock acquired| E["listBundleDirectoryNames in name order"]
     E --> L{"Inspect next READY marker with lstatSync"}
     L -->|Missing| U["Track unfinished"]
     L -->|Malformed| N["Record in failed and preserve"]
-    L -->|Regular file| V["checkBundleForRetention authenticates manifest when configured and validates format-1 content"]
+    L -->|Regular file| P0["Yield to the event loop in async prune"]
+    P0 --> V["checkBundleForRetention authenticates manifest when configured and validates format-1 content"]
     V -->|Recognized content or authentication failure| N
     V -->|Verified| W["Track verified"]
     U --> L

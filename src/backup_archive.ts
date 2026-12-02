@@ -2,7 +2,7 @@ import { resolveArchiveAuthenticity } from './authenticity.ts'
 import { createBundle, listBundles, verifyBundle } from './bundles.ts'
 import { prepareDirectory } from './directory.ts'
 import { acquireLock } from './lock.ts'
-import { pruneBundles } from './prune.ts'
+import { pruneBundles, pruneBundlesCooperatively } from './prune.ts'
 import { prepareRestore } from './restore.ts'
 import type { ArchiveAuthenticity, CreateBundleOptions } from './types.ts'
 
@@ -127,6 +127,28 @@ export class BackupArchive {
    */
   prune(options: { keep: number; lockTimeoutMs?: number }) {
     return pruneBundles({ ...options, directory: this.directory, authenticity: this.#authenticity })
+  }
+
+  /**
+   * Remove unfinished bundles and keep the newest verified bundles, yielding between verifications.
+   * Call this method to opt into yielding. Each individual bundle check and the removal pass
+   * run synchronously. The archive lock is held through verification and removal.
+   * Invalid READY bundles stay in place. Unexpected verification errors reject before removal.
+   * The caller must choose an archive that does not contain a live database. The timeout covers
+   * waiting for a holder in this process or another process, and defaults to no waiting.
+   *
+   * @example
+   * ```ts
+   * const result = await archive.pruneCooperatively({ keep: 7 })
+   * ```
+   * @throws AggregateError propagated from bundle pruning.
+   */
+  pruneCooperatively(options: { keep: number; lockTimeoutMs?: number }) {
+    return pruneBundlesCooperatively({
+      ...options,
+      directory: this.directory,
+      authenticity: this.#authenticity,
+    })
   }
 
   /**
