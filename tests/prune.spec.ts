@@ -17,7 +17,7 @@ import { performance } from 'node:perf_hooks'
 import { mock } from 'node:test'
 import { createBundle, listBundles, verifyBundle } from '../src/bundles.ts'
 import { defineConfig } from '../src/define_config.ts'
-import { BackupErrorDetails, E_BACKUP_PRUNE_FAILURE } from '../src/errors.ts'
+import { errors } from '../index.ts'
 import { InternalHooks } from '../src/internal_hooks.ts'
 import { acquireLock } from '../src/lock.ts'
 import { pruneBundles } from '../src/prune.ts'
@@ -29,6 +29,8 @@ import {
   stopChild,
   createTemporaryRoot,
 } from './helpers.ts'
+
+const { BackupErrorDetails, E_BACKUP_PRUNE_FAILURE } = errors
 
 test.group('pruneBundles', (group) => {
   let root: string

@@ -5,6 +5,18 @@
 ## 0.9.0 - 2026-12-02
 
 - Refresh the user-story catalogue against the current implementation.
+- Add `errors.E_BACKUP_PRUNE_FAILURE` and `errors.E_BACKUP_OPERATOR_CLEANUP` to the public
+  error API and `BACKUP_ERROR_CODES`. When prune records progress for a non-Error failure,
+  it wraps the thrown value as the cause of `E_BACKUP_PRUNE_FAILURE`. Operator teardown
+  reports `E_BACKUP_OPERATOR_CLEANUP` when a managed pool has neither completed destruction
+  nor reported a client destroy rejection, naming the connection and affected pool roles.
+- Read recorded failure diagnostics with `errors.BackupErrorDetails.get(error)`. Update
+  callers that read fields such as `pruneProgress` or `resourceCleanupErrors` directly from
+  thrown errors to use this accessor.
+- An explicit `undefined` member in `fakeSqliteBackup(app, overrides)` now delegates to the
+  real service, just like an omitted member. Previously, reading that member returned
+  `undefined`. Use a function override to have a method return `undefined` where its return
+  type permits it.
 
 ## 0.8.0 - 2026-12-01
 

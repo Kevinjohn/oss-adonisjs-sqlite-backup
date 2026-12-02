@@ -7,11 +7,12 @@ As a host developer, I want to override selected methods on the configured backu
 **Entry:** Import `fakeSqliteBackup` from `@kevinjohn/adonisjs-sqlite-backup/testing` and await `fakeSqliteBackup(app, overrides)`.
 **Documentation:** [Testing](../../README.md#testing).
 **Source:** [Testing export](../../src/testing/main.ts), [Provider](../../providers/sqlite_backup_provider.ts), [Override registry](../../src/backup_fakes.ts), [Scope](../../src/backup_fake_scope.ts).
+**Coverage:** [Testing fakes](../../tests/testing.spec.ts).
 
 ## Acceptance criteria
 
 - Pass the application and a partial `SqliteBackup` override map. The helper rejects if the provider has not registered its fake registry or if that application already has an active fake.
-- The container's `sqlite.backup` singleton and the boot-aware `services/main` import share the same proxy for that application. Overridden methods use the supplied implementation. Omitted or explicitly undefined members still delegate to the real service. Normal service resolution still requires the application's backup configuration.
+- The container's `sqlite.backup` singleton and the boot-aware `services/main` import share the same proxy for that application. Overridden methods use the supplied implementation. Omitted members delegate to the real service. Since v0.9.0, an explicitly `undefined` override also delegates to the real service. In v0.8.0, reading that member instead returned `undefined`. Normal service resolution still requires the application's backup configuration.
 - Use `using` to restore the service at scope exit or call `restore()` early. Further disposal or restoration of that scope has no effect. Standalone class instances are outside the provider's proxy.
 
 ## User flow

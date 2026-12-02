@@ -23,7 +23,7 @@ As a host operator, I want to retain the newest verified recovery points and rem
 - Ace prune always uses the configured root; `--directory` is not accepted. If root disappears, it is not recreated during prune.
 
 - The standalone method requires `keep`, defaults `lockTimeoutMs` to 0 and uses the archive instance’s directory. The host chooses an archive that excludes the live database. Both API methods return `removed`, `abandoned` and `failed` lists. The configured service also rejects a root containing a resolvable live database. [Archive method](../../src/backup_archive.ts), [retention scan](../../src/prune.ts), [service](../../src/sqlite_backup.ts)
-- If deletion, archive sync or lock release fails after the archive may have changed, the error includes observed progress. Ace reports observed removals and per-item failures. An archive sync failure also triggers a warning that removal durability is unconfirmed.
+- A fatal failure after the archive may have changed carries observed progress. A lock release failure after a successful scan and removal pass also carries progress, even when there were no removals. Read it with `errors.BackupErrorDetails.get(error)?.pruneProgress`. When recording progress, prune preserves a native Error or wraps another thrown value in `errors.E_BACKUP_PRUNE_FAILURE` with that value as its `cause`. Ace reports observed removals and per-item failures. An archive sync failure also triggers a warning that removal durability is unconfirmed. [Error diagnostics](../REFERENCE.md#error-diagnostics)
 
 ## User flow
 
@@ -84,7 +84,13 @@ flowchart TD
     Y --> G
     G -->|Both loops complete| S
     S --> I["Attempt lock release"]
-    I -->|Fatal error| X["Throw with progress or cleanup diagnostics where applicable"]
+    I -->|Fatal error| T["Combine operation and cleanup failures if both occurred"]
+    T --> P{"Archive may have changed, or lock release failed alone?"}
+    P -->|Yes| P1["withPruneProgress preserves native Error or wraps value as E_BACKUP_PRUNE_FAILURE"]
+    P1 --> X["Throw failure"]
+    P -->|No| X
+    X -->|Ace| Q1["DbBackup.completed reports failure and any recorded diagnostics"]
+    X -->|API| R1["Propagate error to caller"]
     I -->|No fatal error| J["Return PruneResult"]
     J -->|Ace| Q["Log counts and warn and set exitCode on per-item failures"]
     J -->|API| R["Return result to host"]
