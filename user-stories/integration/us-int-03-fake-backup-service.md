@@ -11,7 +11,7 @@ As a host developer, I want to override selected methods on the configured backu
 ## Acceptance criteria
 
 - Pass the application and a partial `SqliteBackup` override map. The helper rejects if the provider has not registered its fake registry or if that application already has an active fake.
-- The container's `sqlite.backup` singleton and the boot-aware `services/main` import share the same proxy for that application. Overridden methods use the supplied implementation. Omitted methods still run against the real service. Normal service resolution still requires the application's backup configuration.
+- The container's `sqlite.backup` singleton and the boot-aware `services/main` import share the same proxy for that application. Overridden methods use the supplied implementation. Omitted or explicitly undefined members still delegate to the real service. Normal service resolution still requires the application's backup configuration.
 - Use `using` to restore the service at scope exit or call `restore()` early. Further disposal or restoration of that scope has no effect. Standalone class instances are outside the provider's proxy.
 
 ## User flow
@@ -35,7 +35,7 @@ flowchart TD
     D --> E{"Fake already active?"}
     E -->|Yes| C
     E -->|No| F["Copy overrides and return SqliteBackupFakeScope"]
-    P["Provider wraps the configured sqlite.backup singleton"] --> G{"Proxy getter finds an own override?"}
+    P["Provider wraps the configured sqlite.backup singleton"] --> G{"Proxy getter finds an own, non-undefined override?"}
     F --> G
     G -->|Yes| H["Return override"]
     G -->|No| I["Read real member and bind methods to the real service"]
