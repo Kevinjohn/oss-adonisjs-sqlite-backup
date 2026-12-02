@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.9.1 - 2026-12-02
+
+- Ship the corrected v0.9.0 API documentation and user stories covering
+  `E_BACKUP_PRUNE_FAILURE`, `E_BACKUP_OPERATOR_CLEANUP` and the
+  `errors.BackupErrorDetails.get(error)` accessor. The fake service documentation and
+  story now describe how an explicit `undefined` override delegates to the real service.
+
 ## 0.9.0 - 2026-12-02
 
 - Refresh the user-story catalogue against the current implementation.
