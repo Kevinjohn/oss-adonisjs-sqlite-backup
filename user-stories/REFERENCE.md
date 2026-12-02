@@ -96,6 +96,29 @@ has no acquired lock to release.
 Implementation: [createBundle](../src/bundles.ts), [acquireLock](../src/lock.ts) and
 [DbBackup.run](../commands/db_backup.ts).
 
+## Error diagnostics
+
+Import `errors` from the package root. Since v0.9.0, `errors.BackupErrorDetails.get(error)`
+returns a typed snapshot when the operation recorded details for that thrown object, or
+`undefined` otherwise. Use the accessor in place of reading diagnostics directly from
+the error. The package freezes the snapshot and its diagnostic collections.
+
+| Field                   | When present                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `primaryFailure.error`  | First thrown value in a compound failure recorded by the backup failure registry. It is also the aggregate's `cause`.           |
+| `cleanupError`          | A filesystem cleanup failure for an owned bundle or staged restore file.                                                        |
+| `resourceCleanupErrors` | Native resource cleanup failures recorded by the backup failure registry, in observation order.                                 |
+| `pruneProgress`         | Observed `removed`, `abandoned` and per-item `failed` results. `archiveSyncFailed` indicates that the final archive sync threw. |
+
+Both new v0.9.0 codes are part of `BACKUP_ERROR_CODES` and `BackupErrorCode`.
+`errors.E_BACKUP_PRUNE_FAILURE` wraps a non-Error value as its `cause` when prune
+records progress for it. `errors.E_BACKUP_OPERATOR_CLEANUP` identifies the connection
+and pending pool roles in its message. When the operator has multiple failures, inspect
+the native `AggregateError.errors` array for the failures in observation order.
+
+[Package exports](../index.ts), [error classes](../src/errors.ts), [diagnostic types](../src/types.ts),
+[diagnostic registry](../src/failure_details.ts), [prune](../src/prune.ts) and [operator teardown](../src/operator.ts).
+
 ## Operator limits
 
 `prepareDirectory()` sets mode `0700`. Create, prune and restore preparation require a root
