@@ -35,10 +35,12 @@ flowchart TD
     O -->|No| F
     O -->|Yes| J{"Existing source mode is WAL?"}
     J -->|No and requireWal| K["Refuse; operator resolves source configuration"]
+    K --> F
     J -->|No and allowed| L["Continue without changing source journal mode"]
     L --> Y{"Newest matching directory, including unfinished, dated over 24 h ahead?"}
     J -->|Yes| Y
     Y -->|Yes| Z["Refuse E_BACKUP_UNSAFE; fix clock or move that bundle"]
+    Z --> F
     Y -->|No| D["Copy, normalise copy to DELETE and verify"]
     D --> E{"All checks pass?"}
     E -->|No| F["Report failure"]
@@ -68,7 +70,8 @@ flowchart TD
     E -->|Lock busy past lockTimeoutMs| W["Throw E_BACKUP_LOCKED"]
     E -->|Lock acquired| O["openOwnedSource for the configured live path; read journal_mode"]
     O --> O1{"Source readable and not in transaction?"}
-    O1 -->|No| K
+    O1 -->|No| K0["Record source or transaction failure"]
+    K0 --> V
     O1 -->|Yes| J{"Non-WAL?"}
     J -->|"Non-WAL and requireWal"| K["Throw E_BACKUP_SOURCE"]
     J -->|"Non-WAL and allowed"| L["Add warning without changing source"]
@@ -97,7 +100,7 @@ flowchart TD
     U -->|No| L1["Attempt lock release; record any failure"]
     P --> L1
     L1 --> F1{"How many failures?"}
-    F1 -->|One| F2["Throw the original failure"]
+    F1 -->|One| F2["Throw the creation or cleanup failure"]
     F1 -->|More than one| F3["Throw native AggregateError in observation order with typed cleanup details"]
     F1 -->|None| F4["Return result"]
 ```

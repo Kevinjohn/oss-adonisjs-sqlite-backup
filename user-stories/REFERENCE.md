@@ -5,7 +5,7 @@ Release v0.6.0 includes the standalone API and the `/testing` module. See
 
 ## Source baseline and scope
 
-Full catalogue baseline: [`ee6a171bb871fe4d837d36464c5934c634b28e75`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/commit/ee6a171bb871fe4d837d36464c5934c634b28e75). Inventory covers Ace operations/options, config and provider, the container service, standalone exports, file/database effects, and operational documentation. The review uses package source and operational documentation. Test links identify supporting scenarios.
+Full catalogue baseline: [`05250e24b8402518a1d35eceab3394709d8caa39`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/commit/05250e24b8402518a1d35eceab3394709d8caa39). Inventory covers Ace operations/options, config and provider, the container service, standalone exports, file/database effects, and operational documentation. Test links identify supporting scenarios; they do not imply execution.
 
 ## Roles and boundaries
 

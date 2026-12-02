@@ -31,9 +31,10 @@ flowchart TD
 ```mermaid
 flowchart TD
     A0["Host calls BackupArchive.acquireLock"] --> A["acquireLock validates timeout and lock path"]
-    A --> W["LocalLockRegistry selects zero wait if a local holder is active"]
-    W --> B["Acquire SQLite BEGIN EXCLUSIVE transaction"]
-    B -->|Busy| C["Raise E_BACKUP_LOCKED"]
+    A --> W{"LocalLockRegistry reports a holder on this event loop?"}
+    W -->|Yes| C["Raise E_BACKUP_LOCKED immediately"]
+    W -->|No| B["Acquire SQLite BEGIN EXCLUSIVE transaction"]
+    B -->|Busy| C
     B -->|Damaged| P{"Repair already attempted?"}
     P -->|Yes| U["Raise E_BACKUP_UNSAFE"]
     P -->|No| G["Check singly linked regular file; truncate safely"]
