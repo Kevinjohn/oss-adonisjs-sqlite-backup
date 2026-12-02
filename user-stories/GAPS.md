@@ -4,6 +4,6 @@ The package README documents the supported commands, operator limits, expected e
 
 Restore preparation stops at a verified staged copy. Any live cutover remains host policy.
 
-The [README limits](../README.md#limits) and [catalogue reference](REFERENCE.md#operator-limits) document that bundle creation awaits the native backup and then performs synchronous filesystem and integrity checks. Backups are operator work.
+The [README limits](../README.md#limits) and [catalogue reference](REFERENCE.md#operator-limits) document that bundle creation awaits the native backup and then performs synchronous filesystem and integrity checks. Backups are operator work. [Cooperative pruning](prune-bundles/us-op-05-prune-bundles.md) yields at lock contention and between full bundle checks. Individual checks, filesystem mutation and final sync still run synchronously.
 
 The [upgrade guide](../README.md#upgrading-a-database) explains that symlinked or later reconfigured pre-migration locations can be subject to retention; [US-OP-06](upgrade-database/us-op-06-upgrade-database.md) records that condition. Restore copy errors and failures during post-copy identity capture occur before the cleanup block in [prepareRestore](../src/restore.ts); the [restore guide](../README.md#restoring) links to the restore preparation story for those failure windows.
