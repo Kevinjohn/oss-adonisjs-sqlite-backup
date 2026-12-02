@@ -56,7 +56,7 @@ flowchart TD
 
 ## Code flow
 
-Scope: Ace create operation through publication, failure cleanup and lock release. Ace opens an owned SQLite source. [Programmatic callers](../integration/us-int-01-programmatic-backups.md#code-flow) may supply a borrowed handle. `assertDirectory`, `assertSafeLayout` and `acquireCreateLock` failures happen before the lock-owning phase and require no release.
+Scope: Ace create operation through publication, failure cleanup and lock release. Ace opens an owned SQLite source. [Programmatic callers](../integration/us-int-01-programmatic-backups.md#code-flow) may supply a borrowed handle. `assertDirectory`, `assertSafeLayout` and `waitForArchiveLock` failures happen before the lock-owning phase and require no release.
 
 ```mermaid
 flowchart TD
@@ -66,7 +66,7 @@ flowchart TD
     C --> D["resolveSqliteSource and createBundle"]
     D --> D1["createBundle checks authenticity and requires a signing key if enabled"]
     D1 -->|Refused| X1["Throw InvalidArgumentsException before acquiring lock"]
-    D1 -->|Accepted| E["assertDirectory, assertSafeLayout, await acquireCreateLock"]
+    D1 -->|Accepted| E["assertDirectory, assertSafeLayout, await waitForArchiveLock"]
     E -->|Lock busy past lockTimeoutMs| W["Throw E_BACKUP_LOCKED"]
     E -->|Lock acquired| O["openOwnedSource for the configured live path; read journal_mode"]
     O --> O1{"Source readable and not in transaction?"}

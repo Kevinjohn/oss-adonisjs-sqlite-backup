@@ -5,7 +5,7 @@ import { prepareDirectory } from './directory.ts'
 import { E_BACKUP_DISABLED, E_BACKUP_SOURCE } from './errors.ts'
 import type { NativeDatabase } from './native.ts'
 import { resolveFilesystemPath } from './paths.ts'
-import { pruneBundles } from './prune.ts'
+import { pruneBundles, pruneBundlesCooperatively } from './prune.ts'
 import { prepareRestore } from './restore.ts'
 import { assertSourceOutsideDirectory, openOwnedSource, resolveSqliteSource } from './source.ts'
 import type { BackupConfig, BackupConfigInput, LucidDatabaseConfig } from './types.ts'
@@ -207,13 +207,33 @@ export class SqliteBackup {
    * @throws AggregateError propagated from bundle pruning.
    */
   prune(options: { keep?: number } = {}) {
+    return pruneBundles(this.#pruneInput(options.keep))
+  }
+
+  /**
+   * Remove unfinished bundles and keep the newest verified bundles, yielding between verifications.
+   * Each bundle check runs synchronously. The archive lock is held through verification and removal.
+   * Invalid READY bundles stay in place. Unexpected verification errors reject before removal.
+   * The configured timeout covers waiting for a holder in this process or another process.
+   *
+   * @example
+   * ```ts
+   * const result = await backup.pruneCooperatively({ keep: 7 })
+   * ```
+   * @throws AggregateError propagated from bundle pruning.
+   */
+  async pruneCooperatively(options: { keep?: number } = {}) {
+    return pruneBundlesCooperatively(this.#pruneInput(options.keep))
+  }
+
+  #pruneInput(keep: number | undefined) {
     const directory = resolveFilesystemPath(this.#requireBackupDirectory())
     this.#rejectLiveDatabaseInside(directory)
-    return pruneBundles({
+    return {
       directory,
-      keep: options.keep ?? this.config.keep,
+      keep: keep ?? this.config.keep,
       lockTimeoutMs: this.config.lockTimeoutMs,
       authenticity: this.config.authenticity,
-    })
+    }
   }
 }

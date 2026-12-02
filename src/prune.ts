@@ -1,5 +1,6 @@
 import { lstatSync, rmSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { isNativeError } from 'node:util/types'
 import { assertDirectory } from './directory.ts'
 import { checkBundleForRetention, listBundleDirectoryNames } from './bundles.ts'
@@ -9,9 +10,9 @@ import { E_BACKUP_PRUNE_FAILURE } from './errors.ts'
 import { syncPath } from './fs.ts'
 import { BackupFailureRegistry } from './failure_details.ts'
 import { InternalHooks } from './internal_hooks.ts'
-import { acquireLock } from './lock.ts'
+import { acquireLock, waitForArchiveLock } from './lock.ts'
 import { READY } from './names.ts'
-import type { ArchiveAuthenticity, PruneProgress, PruneResult } from './types.ts'
+import type { ArchiveAuthenticity, DirectoryLock, PruneProgress, PruneResult } from './types.ts'
 
 type PruneMutation = { phase: 'unchanged' } | { phase: 'needs_sync' }
 
@@ -39,35 +40,63 @@ export function pruneKeepProblem(keep: number): string | undefined {
   }
 }
 
-/**
- * Verify READY bundles before retaining the newest `keep` verified bundles and removing older
- * verified bundles. Invalid READY bundles stay in place and are reported as per-item failures.
- * Unfinished bundles (no READY) are removed too: create holds the lock for its whole run, so an
- * unfinished bundle seen under the lock belongs to a create that crashed. Only directories
- * matching the bundle name pattern are touched. Unexpected verification errors abort before removal.
- * Unexpected removal errors abort further deletion. If removal or finalization fails, the
- * thrown error's details include observed `pruneProgress` when deletion was attempted.
- *
- * @example
- * ```ts
- * const result = pruneBundles({ directory: 'storage/backups', keep: 7 })
- * ```
- * @throws AggregateError propagated from lock acquisition or release, or created when multiple
- * failures are observed.
- */
-export function pruneBundles(input: {
+interface PruneInput {
   directory: string
   keep: number
   lockTimeoutMs?: number
   authenticity?: ArchiveAuthenticity
-}): PruneResult {
-  const { keep: retainedBundleCount, lockTimeoutMs = 0 } = input
+}
+
+/**
+ * Prune unfinished bundles and all but the newest `keep` verified bundles.
+ *
+ * @throws AggregateError propagated from lock acquisition or pruning.
+ */
+export function pruneBundles(input: PruneInput): PruneResult {
+  const request = resolvePruneInput(input)
+  const lock = acquireLock(request.directory, request.lockTimeoutMs)
+  const pruning = pruneLockedArchive(request, lock)
+  let step = pruning.next()
+  while (!step.done) step = pruning.next()
+  return step.value
+}
+
+/**
+ * Prune unfinished and excess verified bundles, yielding before each full verification.
+ *
+ * @throws AggregateError propagated from lock acquisition or pruning.
+ */
+export async function pruneBundlesCooperatively(input: PruneInput): Promise<PruneResult> {
+  const request = resolvePruneInput(input)
+  const lock = await waitForArchiveLock(request.directory, request.lockTimeoutMs)
+  const pruning = pruneLockedArchive(request, lock)
+  let step = pruning.next()
+  while (!step.done) {
+    await setImmediate()
+    step = pruning.next()
+  }
+  return step.value
+}
+
+function resolvePruneInput(input: PruneInput): PruneInput {
   const directory = resolveFilesystemPath(input.directory)
-  const keepProblem = pruneKeepProblem(retainedBundleCount)
+  const keepProblem = pruneKeepProblem(input.keep)
   if (keepProblem) throw new InvalidArgumentsException(keepProblem)
-  const result: PruneResult = { removed: [], abandoned: [], failed: [] }
   assertDirectory(directory, { requirePrivateRoot: true })
-  const lock = acquireLock(directory, lockTimeoutMs)
+  return { ...input, directory }
+}
+
+/**
+ * Classify every candidate before removing anything, and release the lock after cleanup.
+ *
+ * @throws AggregateError propagated from verification, removal or lock release, or created
+ * when more than one of those operations fails.
+ */
+function* pruneLockedArchive(
+  { directory, keep, authenticity }: PruneInput,
+  lock: DirectoryLock
+): Generator<void, PruneResult> {
+  const result: PruneResult = { removed: [], abandoned: [], failed: [] }
   const archive: { mutation: PruneMutation } = { mutation: { phase: 'unchanged' } }
   let failure: { error: unknown } | undefined
   try {
@@ -80,9 +109,12 @@ export function pruneBundles(input: {
         unfinished.push(name)
         continue
       }
-      const problem = marker.isFile()
-        ? checkBundleForRetention({ name, path }, input.authenticity)
-        : 'expected a regular READY file'
+      if (!marker.isFile()) {
+        result.failed.push({ name, reason: 'verification failed: expected a regular READY file' })
+        continue
+      }
+      yield
+      const problem = checkBundleForRetention({ name, path }, authenticity)
       if (problem !== undefined) {
         result.failed.push({ name, reason: `verification failed: ${problem}` })
         continue
@@ -111,7 +143,7 @@ export function pruneBundles(input: {
       if (!removed) return
       into.push(name)
     }
-    for (const name of verified.slice(0, Math.max(0, verified.length - retainedBundleCount)))
+    for (const name of verified.slice(0, Math.max(0, verified.length - keep)))
       remove(name, result.removed)
     for (const name of unfinished) remove(name, result.abandoned)
   } catch (error) {

@@ -209,11 +209,11 @@ function acquireLockAttempt(
 }
 
 /**
- * Wait for a create lock without blocking the event loop needed by an in-process backup.
+ * Acquire the archive lock without blocking the event loop while another operation holds it.
  *
  * @throws AggregateError propagated from lock acquisition.
  */
-export async function acquireCreateLock(directory: string, timeoutMs = 0): Promise<DirectoryLock> {
+export async function waitForArchiveLock(directory: string, timeoutMs = 0): Promise<DirectoryLock> {
   assertLockTimeout(timeoutMs)
   const deadline = performance.now() + timeoutMs
   while (true) {

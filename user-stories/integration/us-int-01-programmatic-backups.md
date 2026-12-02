@@ -52,7 +52,7 @@ flowchart TD
     K -->|Refused| R
     K -->|Borrowed handle| D["createBundle uses requireBorrowedSourcePath"]
     K -->|File| E["createBundle resolves livePath on disk"]
-    D --> F["createBundle checks private root and source layout and awaits acquireCreateLock"]
+    D --> F["createBundle checks private root and source layout and awaits waitForArchiveLock"]
     E --> F
     F -->|Refused| X["Return the failure without attempting lock release"]
     F -->|Acquired| G["Use borrowed handle or open owned source; join the shared publication and cleanup flow"]
