@@ -1,11 +1,12 @@
+import { isNativeError } from 'node:util/types'
 import { BaseCommand, args, flags } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 import * as errors from '../src/errors.ts'
-import { BACKUP_ERROR_CODES, E_BACKUP_UNSAFE } from '../src/errors.ts'
+import { BACKUP_ERROR_CODES, BackupErrorDetails, E_BACKUP_UNSAFE } from '../src/errors.ts'
 import { pruneKeepProblem } from '../src/prune.ts'
 import { resolveFilesystemPath } from '../src/paths.ts'
 import { assertSafeLayout } from '../src/source.ts'
-import type { PruneProgress, PruneResult } from '../src/types.ts'
+import type { PruneResult } from '../src/types.ts'
 
 const OPERATIONS = ['create', 'list', 'verify', 'restore-prepare', 'prune'] as const
 
@@ -22,6 +23,23 @@ const FLAG_OPERATIONS = {
 
 const formatFlagOperationNames = (items: readonly string[]) =>
   items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : items.join('')
+
+function readFailureMessage(error: unknown): string | undefined {
+  if (isNativeError(error)) {
+    const value = Object.getOwnPropertyDescriptor(error, 'message')?.value
+    return typeof value === 'string' ? value : undefined
+  }
+  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) {
+    return String(error)
+  }
+}
+
+function describeFailure(error: unknown): string {
+  const message = readFailureMessage(error) ?? 'failure details unavailable'
+  if (!isNativeError(error)) return message
+  if (error instanceof AggregateError) return `AggregateError: ${message}`
+  return `Error: ${message}`
+}
 
 /** `node ace db:backup <create|list|verify|restore-prepare|prune>` */
 export default class DbBackup extends BaseCommand {
@@ -47,7 +65,7 @@ export default class DbBackup extends BaseCommand {
   })
   declare directory?: string
 
-  #reportPruneFailures(failures: PruneResult['failed']) {
+  #reportPruneFailures(failures: readonly Readonly<PruneResult['failed'][number]>[]) {
     for (const failure of failures) {
       this.logger.warning(`could not prune ${failure.name}: ${failure.reason}`)
     }
@@ -118,15 +136,23 @@ export default class DbBackup extends BaseCommand {
   async completed() {
     const error = this.error
     if (!error) return false
-    const backupCode = BACKUP_ERROR_CODES.find((code) => error instanceof errors[code])
+    const details = BackupErrorDetails.get(error)
+    const primaryFailure = details?.primaryFailure
+    const primary = primaryFailure ? primaryFailure.error : error
+    const backupCode = isNativeError(primary)
+      ? BACKUP_ERROR_CODES.find((code) => primary instanceof errors[code])
+      : undefined
     const code = backupCode ? `${backupCode}: ` : ''
-    const message = error instanceof Error ? error.message : String(error)
-    const primary =
-      error instanceof AggregateError && Object.hasOwn(error, 'cause')
-        ? `: ${String(error.cause)}`
-        : ''
-    this.logger.error(`db:backup ${this.operation} failed: ${code}${message}${primary}`)
-    const progress = (error as { pruneProgress?: PruneProgress } | null | undefined)?.pruneProgress
+    const message = readFailureMessage(error) ?? 'failure details unavailable'
+    const primaryMessage =
+      primaryFailure && isNativeError(primary) && !(primary instanceof AggregateError)
+        ? readFailureMessage(primary)
+        : undefined
+    const headline = primaryMessage ?? message
+    const cause =
+      primaryFailure && primaryMessage === undefined ? `: ${describeFailure(primary)}` : ''
+    this.logger.error(`db:backup ${this.operation} failed: ${code}${headline}${cause}`)
+    const progress = details?.pruneProgress
     if (progress) {
       this.#reportPruneFailures(progress.failed)
       for (const name of progress.removed) this.logger.warning(`Observed removed bundle: ${name}`)
@@ -136,22 +162,18 @@ export default class DbBackup extends BaseCommand {
         this.logger.warning('Archive sync failed. Removal durability is unconfirmed.')
       }
     }
-    if (error !== null && typeof error === 'object' && Object.hasOwn(error, 'cleanupError'))
-      this.logger.error(
-        `backup temp cleanup failed: ${String((error as { cleanupError?: unknown }).cleanupError)}`
-      )
-    const resourceErrors =
-      (error !== null && typeof error === 'object'
-        ? (error as { resourceCleanupErrors?: unknown[] }).resourceCleanupErrors
-        : undefined) ?? []
-    for (const resourceError of resourceErrors) {
-      this.logger.error(`backup native cleanup failed: ${String(resourceError)}`)
-      const nestedErrors =
-        resourceError !== null && typeof resourceError === 'object'
-          ? (resourceError as { resourceCleanupErrors?: unknown[] }).resourceCleanupErrors
-          : undefined
-      for (const nestedError of nestedErrors ?? [])
-        this.logger.error(`backup native cleanup failed: ${String(nestedError)}`)
+    if (details && Object.hasOwn(details, 'cleanupError')) {
+      this.logger.error(`backup temp cleanup failed: ${describeFailure(details.cleanupError)}`)
+    }
+    for (const resourceError of details?.resourceCleanupErrors ?? []) {
+      const nestedDetails = BackupErrorDetails.get(resourceError)
+      const diagnostic = nestedDetails?.primaryFailure
+        ? nestedDetails.primaryFailure.error
+        : resourceError
+      this.logger.error(`backup native cleanup failed: ${describeFailure(diagnostic)}`)
+      for (const nestedError of nestedDetails?.resourceCleanupErrors ?? []) {
+        this.logger.error(`backup native cleanup failed: ${describeFailure(nestedError)}`)
+      }
     }
     return true
   }

@@ -1,5 +1,5 @@
 import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
-import { assertArchiveAuthenticity } from './authenticity.ts'
+import { defineConfig } from './define_config.ts'
 import { createBundle, listBundles, verifyBundle } from './bundles.ts'
 import { prepareDirectory } from './directory.ts'
 import { E_BACKUP_DISABLED, E_BACKUP_SOURCE } from './errors.ts'
@@ -8,7 +8,9 @@ import { resolveFilesystemPath } from './paths.ts'
 import { pruneBundles } from './prune.ts'
 import { prepareRestore } from './restore.ts'
 import { assertSourceOutsideDirectory, openOwnedSource, resolveSqliteSource } from './source.ts'
-import type { BackupConfig, LucidDatabaseConfig } from './types.ts'
+import type { BackupConfig, BackupConfigInput, LucidDatabaseConfig } from './types.ts'
+
+type ConfiguredArchive = { state: 'disabled' } | { state: 'enabled'; directory: string }
 
 /**
  * Backup service bound in the container as `sqlite.backup`.
@@ -29,20 +31,36 @@ import type { BackupConfig, LucidDatabaseConfig } from './types.ts'
  * ```
  */
 export class SqliteBackup {
-  #database: LucidDatabaseConfig | undefined
+  readonly #config: BackupConfig
+  readonly #database: LucidDatabaseConfig | undefined
+  readonly #archive: ConfiguredArchive
 
-  constructor(
-    readonly config: BackupConfig,
-    database: LucidDatabaseConfig | undefined
-  ) {
-    assertArchiveAuthenticity(config.authenticity)
+  constructor(config: BackupConfigInput, database: LucidDatabaseConfig | undefined) {
+    this.#config = defineConfig(config)
     this.#database = database
+    const { directory } = this.#config
+    this.#archive = directory ? { state: 'enabled', directory } : { state: 'disabled' }
+  }
+
+  /**
+   * Resolved configuration, including a snapshot of the trusted keys.
+   *
+   * @example
+   * ```ts
+   * const { directory, keep } = backup.config
+   * ```
+   */
+  get config(): BackupConfig {
+    return this.#config
   }
 
   #requireBackupDirectory(override?: string): string {
-    const directory = override ?? this.config.directory
-    if (!directory) throw new E_BACKUP_DISABLED()
-    return directory
+    if (override !== undefined) {
+      if (!override) throw new E_BACKUP_DISABLED()
+      return override
+    }
+    if (this.#archive.state === 'disabled') throw new E_BACKUP_DISABLED()
+    return this.#archive.directory
   }
 
   /**

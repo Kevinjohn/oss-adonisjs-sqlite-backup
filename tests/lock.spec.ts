@@ -6,6 +6,7 @@ import Database from 'better-sqlite3'
 import { once } from 'node:events'
 import { linkSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { BackupErrorDetails } from '../src/errors.ts'
 import { acquireCreateLock, acquireLock } from '../src/lock.ts'
 import { startChild, stopChild, createTemporaryRoot } from './helpers.ts'
 
@@ -83,14 +84,17 @@ test.group('Directory lock', () => {
       originalClose.call(this)
     }
     try {
-      let error: (Error & { resourceCleanupErrors?: Error[] }) | undefined
+      let error: unknown
       try {
         lock.release()
       } catch (caught) {
-        error = caught as Error & { resourceCleanupErrors?: Error[] }
+        error = caught
       }
-      assert.match(String(error), /rollback failed/)
-      assert.match(String(error?.resourceCleanupErrors?.[0]), /close failed/)
+      assert.match(String((error as AggregateError).cause), /rollback failed/)
+      assert.match(
+        String(BackupErrorDetails.get(error)?.resourceCleanupErrors?.[0]),
+        /close failed/
+      )
       prototype.exec = originalExec
       failClose = false
       lock.release()
@@ -291,15 +295,16 @@ test.group('Directory lock', () => {
       originalClose.call(this)
     }
     try {
-      let failure: (Error & { resourceCleanupErrors?: unknown[] }) | undefined
+      let failure: unknown
       try {
         acquireLock(root)
         assert.fail('acquisition should throw')
       } catch (error) {
-        failure = error as Error & { resourceCleanupErrors?: unknown[] }
+        failure = error
       }
-      assert.equal(failure, primary)
-      assert.deepEqual(failure!.resourceCleanupErrors, [closeFailure])
+      assert.strictEqual((failure as AggregateError).cause, primary)
+      assert.deepEqual((failure as AggregateError).errors, [primary, closeFailure])
+      assert.deepEqual(BackupErrorDetails.get(failure)?.resourceCleanupErrors, [closeFailure])
     } finally {
       prototype.exec = originalExec
       prototype.close = originalClose
@@ -368,12 +373,11 @@ test.group('Directory lock', () => {
 
       const result = await acquisition
       assert.isUndefined('lock' in result ? result.lock : undefined)
-      assert.strictEqual('error' in result ? result.error : undefined, primaryError)
+      const failure = 'error' in result ? result.error : undefined
+      assert.strictEqual((failure as AggregateError).cause, primaryError)
+      assert.deepEqual((failure as AggregateError).errors, [primaryError, closeError])
       assert.equal((primaryError as Error & { code?: string }).code, 'SQLITE_BUSY')
-      assert.deepEqual(
-        (primaryError as Error & { resourceCleanupErrors?: unknown[] }).resourceCleanupErrors,
-        [closeError]
-      )
+      assert.deepEqual(BackupErrorDetails.get(failure)?.resourceCleanupErrors, [closeError])
     } finally {
       prototype.exec = originalExec
       prototype.close = originalClose

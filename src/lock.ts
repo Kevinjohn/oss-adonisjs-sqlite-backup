@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
 import { E_BACKUP_LOCKED, E_BACKUP_UNSAFE } from './errors.ts'
+import { BackupFailureRegistry } from './failure_details.ts'
 import { InternalHooks } from './internal_hooks.ts'
 import { resolveFilesystemPath } from './paths.ts'
 import { LOCK_FILE } from './names.ts'
@@ -59,8 +60,7 @@ export function assertLockTimeout(timeoutMs: number): void {
 }
 
 /**
- * @throws AggregateError propagated from acquisition, or created when acquisition and close fail and
- * the acquisition error is already an aggregate or cannot carry the close failure.
+ * @throws AggregateError propagated from acquisition, or created when acquisition and close fail.
  */
 function acquireNativeLock(path: string, timeoutMs: number): NativeDatabase {
   let handle: NativeDatabase
@@ -77,24 +77,13 @@ function acquireNativeLock(path: string, timeoutMs: number): NativeDatabase {
     try {
       handle.close()
     } catch (closeError) {
-      if (
-        error instanceof Error &&
-        !(error instanceof AggregateError) &&
-        Object.isExtensible(error) &&
-        !Object.hasOwn(error, 'resourceCleanupErrors')
-      ) {
-        Object.defineProperty(error, 'resourceCleanupErrors', { value: [closeError] })
-      } else {
-        const failure = new AggregateError(
-          [error, closeError],
-          'lock acquisition and close failed',
-          {
-            cause: error,
-          }
-        )
-        Object.defineProperty(failure, 'resourceCleanupErrors', { value: [closeError] })
-        throw failure
-      }
+      throw BackupFailureRegistry.combine(
+        [error, closeError],
+        'lock acquisition and close failed',
+        {
+          resourceCleanupErrors: [closeError],
+        }
+      )
     }
     throw error
   }
@@ -159,12 +148,7 @@ function acquireLockAttempt(
   try {
     handle = acquireNativeLock(path, timeoutMs)
   } catch (error) {
-    if (
-      error instanceof Error &&
-      (error instanceof AggregateError || 'resourceCleanupErrors' in error)
-    ) {
-      throw error
-    }
+    if (error instanceof AggregateError) throw error
     const code = (error as { code?: string } | null | undefined)?.code
     if (code === 'SQLITE_BUSY') {
       throw new E_BACKUP_LOCKED(`backup directory ${directory} is locked`, {
@@ -188,8 +172,7 @@ function acquireLockAttempt(
   }
   return {
     /**
-     * @throws AggregateError propagated from rollback or close, or created when both fail and
-     * the rollback error is already an aggregate or cannot carry the close failure.
+     * @throws AggregateError propagated from rollback or close, or created when both fail.
      */
     release() {
       if (state.phase === 'released') return
@@ -210,21 +193,13 @@ function acquireLockAttempt(
       } catch (closeError) {
         if (!rollbackFailure) throw closeError
         const rollbackError = rollbackFailure.error
-        if (
-          rollbackError instanceof Error &&
-          !(rollbackError instanceof AggregateError) &&
-          Object.isExtensible(rollbackError) &&
-          !Object.hasOwn(rollbackError, 'resourceCleanupErrors')
-        ) {
-          Object.defineProperty(rollbackError, 'resourceCleanupErrors', { value: [closeError] })
-          throw rollbackError
-        }
-        const failures = [rollbackError, closeError]
-        const combined = new AggregateError(failures, 'lock release failed', {
-          cause: rollbackError,
+        const failures = [rollbackError, closeError] as const
+        throw BackupFailureRegistry.combine(failures, 'lock release failed', {
+          resourceCleanupErrors:
+            rollbackError instanceof Error && !(rollbackError instanceof AggregateError)
+              ? [closeError]
+              : failures,
         })
-        Object.defineProperty(combined, 'resourceCleanupErrors', { value: failures })
-        throw combined
       }
       if (state.phase === 'held') LocalLockRegistry.unregister(path, state.reference)
       state = { phase: 'released' }

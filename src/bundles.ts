@@ -13,7 +13,8 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { assertArchiveAuthenticity, assertManifestSignature } from './authenticity.ts'
+import { resolveArchiveAuthenticity, assertManifestSignature } from './authenticity.ts'
+import { BackupFailureRegistry } from './failure_details.ts'
 import { assertDirectory } from './directory.ts'
 import { assertMigrations, readMigrationRows } from './migrations.ts'
 import { readDatabaseIntegrityProblem } from './checks.ts'
@@ -367,20 +368,20 @@ function removeFailedBundle(bundlePath: string): void {
 /**
  * Online copy -> full checks -> manifest -> READY last, all under the directory lock.
  * A bundle without READY is not a backup; prune removes it once nobody holds the lock.
- * @throws AggregateError propagated from creation or resource cleanup, or created to preserve
- * combined failures that cannot be attached to a single primary error.
+ * @throws AggregateError propagated from creation or resource cleanup, or created when multiple
+ * failures are observed.
  */
 export async function createBundle(
   input: CreateBundleOptions & { directory: string; authenticity?: ArchiveAuthenticity }
 ): Promise<CreateResult> {
   const { lockTimeoutMs = 0, requireWal = false, now = Date.now, authenticity } = input
-  assertArchiveAuthenticity(authenticity)
-  const signingKey = authenticity?.signingKey
-  if (authenticity !== undefined && signingKey === undefined) {
+  const capability = resolveArchiveAuthenticity(authenticity)
+  if (capability.mode === 'verify_only') {
     throw new InvalidArgumentsException(
       'backup authenticity requires a signing key to create a bundle'
     )
   }
+  const signingKey = capability.mode === 'sign_and_verify' ? capability.signingKey : undefined
   const borrowed = input.source?.database
   const hasBorrowed = borrowed !== undefined
   const hasLivePath = input.livePath !== undefined
@@ -541,36 +542,19 @@ export async function createBundle(
   const resourceCleanupErrors = cleanupFailures
     .filter(({ kind }) => kind === 'resource')
     .map(({ error }) => error)
-  const primary = creation.phase === 'failed' ? creation.error : cleanupFailures[0].error
-  let failure: Error
-  if (
-    creation.phase === 'failed' &&
-    primary instanceof Error &&
-    !(primary instanceof AggregateError) &&
-    Object.isExtensible(primary) &&
-    !Object.hasOwn(primary, 'cleanupError') &&
-    !Object.hasOwn(primary, 'resourceCleanupErrors')
-  ) {
-    failure = primary
-  } else {
-    const errors = cleanupFailures.map(({ error }) => error)
-    let message = 'bundle cleanup failed'
-    if (creation.phase === 'failed') {
-      errors.unshift(primary)
-      if (resourceCleanupErrors.length) message = 'bundle creation and cleanup failed'
-    } else if (resourceCleanupErrors.length > 1) {
-      message = 'native resource cleanup failed'
-    }
-    failure = new AggregateError(errors, message, { cause: primary })
+  const errors = cleanupFailures.map(({ error }) => error)
+  const primary = creation.phase === 'failed' ? creation.error : errors.shift()
+  let message = 'bundle cleanup failed'
+  if (creation.phase === 'failed' && resourceCleanupErrors.length) {
+    message = 'bundle creation and cleanup failed'
+  } else if (resourceCleanupErrors.length > 1) {
+    message = 'native resource cleanup failed'
   }
-  if (bundleCleanupFailure) {
-    Object.defineProperty(failure, 'cleanupError', { value: bundleCleanupFailure.error })
-  }
-  if (
-    resourceCleanupErrors.length &&
+  throw BackupFailureRegistry.combine([primary, ...errors], message, {
+    ...(bundleCleanupFailure ? { cleanupError: bundleCleanupFailure.error } : {}),
+    ...(resourceCleanupErrors.length &&
     (creation.phase === 'failed' || resourceCleanupErrors.length > 1)
-  ) {
-    Object.defineProperty(failure, 'resourceCleanupErrors', { value: resourceCleanupErrors })
-  }
-  throw failure
+      ? { resourceCleanupErrors }
+      : {}),
+  })
 }

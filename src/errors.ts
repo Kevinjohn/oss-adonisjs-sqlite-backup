@@ -1,6 +1,7 @@
 import { Exception } from '@adonisjs/core/exceptions'
 import type { BackupErrorCode } from './types.ts'
 
+export { BackupErrorDetails } from './backup_error_details.ts'
 export type { BackupErrorCode }
 
 /** A backup lock is held by another operation. Retry later. */
@@ -81,6 +82,18 @@ export class BackupDisabledException extends Exception {
   }
 }
 
+/** Pruning failed with a non-Error value after recording progress. */
+export class BackupPruneFailureException extends Exception {
+  static code = 'E_BACKUP_PRUNE_FAILURE' as const
+  static status = 500
+  static message = 'pruning failed with a non-Error value'
+  declare code: typeof BackupPruneFailureException.code
+
+  constructor(options?: ErrorOptions) {
+    super(undefined, { cause: options?.cause })
+  }
+}
+
 /** One or more managed pools failed to complete operator teardown. */
 export class BackupOperatorCleanupException extends Exception {
   static code = 'E_BACKUP_OPERATOR_CLEANUP' as const
@@ -94,6 +107,7 @@ export class BackupOperatorCleanupException extends Exception {
   }
 }
 
+export const E_BACKUP_PRUNE_FAILURE = BackupPruneFailureException
 export const E_BACKUP_OPERATOR_CLEANUP = BackupOperatorCleanupException
 export const E_BACKUP_LOCKED = BackupLockedException
 export const E_BACKUP_SOURCE = BackupSourceException
@@ -106,6 +120,7 @@ export const E_BACKUP_DISABLED = BackupDisabledException
 export const BACKUP_ERROR_CODES = [
   E_BACKUP_LOCKED.code,
   E_BACKUP_OPERATOR_CLEANUP.code,
+  E_BACKUP_PRUNE_FAILURE.code,
   E_BACKUP_SOURCE.code,
   E_BACKUP_INVALID.code,
   E_BACKUP_WRITE.code,

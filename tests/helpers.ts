@@ -1,3 +1,5 @@
+import { test } from '@japa/runner'
+import { InternalHooks } from '../src/internal_hooks.ts'
 import { BACKUP_ERROR_CODES, errors } from '../index.ts'
 import { prepareDirectory } from '../src/directory.ts'
 import { fork, type ChildProcess } from 'node:child_process'
@@ -184,3 +186,12 @@ export const sqliteConfig = (filename: string) => ({
   connection: 'main',
   connections: { main: { client: 'better-sqlite3', connection: { filename } } },
 })
+
+type HookTestContext = Parameters<NonNullable<Parameters<typeof test>[1]>>[0]
+
+/** Give each test callback its own backup hooks, including across awaits. */
+export const testWithHooks = Object.assign(
+  (title: string, work: (context: HookTestContext) => void | Promise<void>) =>
+    test(title, (context) => InternalHooks.run(() => work(context))),
+  { group: test.group }
+)

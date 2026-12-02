@@ -19,6 +19,7 @@ export interface NativeDatabase {
 export type BackupErrorCode =
   | 'E_BACKUP_LOCKED'
   | 'E_BACKUP_OPERATOR_CLEANUP'
+  | 'E_BACKUP_PRUNE_FAILURE'
   | 'E_BACKUP_SOURCE'
   | 'E_BACKUP_INVALID'
   | 'E_BACKUP_WRITE'
@@ -34,9 +35,7 @@ export interface DirectoryLock {
    * ```ts
    * lock.release()
    * ```
-   * @throws AggregateError propagated from rollback or close, or created when both fail and
-   * rollback throws an aggregate, a non-Error value, or an Error that cannot carry the close
-   * failure, such as a frozen Error.
+   * @throws AggregateError propagated from rollback or close, or created when both fail.
    */
   release(): void
 }
@@ -79,12 +78,12 @@ export interface BackupConfigInput {
 
 /** Config after defaults are applied. */
 export interface BackupConfig {
-  connection?: string
-  directory: string
-  keep: number
-  lockTimeoutMs: number
-  requireWal: boolean
-  authenticity?: ArchiveAuthenticity
+  readonly connection?: string
+  readonly directory: string
+  readonly keep: number
+  readonly lockTimeoutMs: number
+  readonly requireWal: boolean
+  readonly authenticity?: ArchiveAuthenticity
 }
 
 /** The part of Lucid's `config/database.ts` the package reads. */
@@ -150,8 +149,20 @@ export interface PruneResult {
   failed: Array<{ name: string; reason: string }>
 }
 
-/** Observations attached as `pruneProgress` to a prune finalization error. */
-export interface PruneProgress extends PruneResult {
+/** Observations available as `errors.BackupErrorDetails.get(error)?.pruneProgress`. */
+export interface PruneProgress {
+  readonly removed: readonly string[]
+  readonly abandoned: readonly string[]
+  readonly failed: readonly Readonly<PruneResult['failed'][number]>[]
   /** The final archive sync failed, so removal durability is unconfirmed. */
-  archiveSyncFailed: boolean
+  readonly archiveSyncFailed: boolean
+}
+
+/** Diagnostics observed while finishing a failed backup operation. */
+export interface BackupFailureDetails {
+  /** The first thrown value in a package-created compound failure. */
+  readonly primaryFailure?: { readonly error: unknown }
+  readonly cleanupError?: unknown
+  readonly resourceCleanupErrors?: readonly unknown[]
+  readonly pruneProgress?: PruneProgress
 }

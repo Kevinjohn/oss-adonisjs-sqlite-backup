@@ -14,6 +14,8 @@ const splitPathSegments = (path: string) => {
   return parts
 }
 
+type TraversalState = 'existing_directory' | 'existing_non_directory' | 'missing_tail'
+
 /**
  * The real path the kernel (and SQLite) reaches for `path`, relative paths taken from the current
  * folder. It walks one segment at a time: a symlink's text is spliced into the remaining segments
@@ -22,44 +24,51 @@ const splitPathSegments = (path: string) => {
  * by another segment, including a trailing slash or `.`, is refused. At the first missing segment
  * the rest is appended as is; the result need not exist. A `.` or `..` after a missing segment is
  * refused, since the kernel would fail with ENOENT. A trailing slash after a missing segment is
- * dropped: it names a folder still to be made, as `mkdir` accepts.
+ * dropped: it names a folder still to be made, as `mkdir` accepts. A restore target must always
+ * name the file to create, so its trailing slash is refused before traversal.
  *
  * Never pass the input through `path.resolve` or `path.normalize` first: they collapse `..` before
  * symlinks are followed.
  */
-export function resolveFilesystemPath(path: string): string {
+export function resolveFilesystemPath(path: string, purpose?: 'restore_target'): string {
+  if (purpose === 'restore_target' && path.endsWith(TRAILING_SLASH)) {
+    throw new E_BACKUP_UNSAFE(`restore target ${path} names a folder; give the file to create`)
+  }
   let current = isAbsolute(path) ? '/' : process.cwd()
   const pending = splitPathSegments(path)
-  let isBeyondExistingPrefix = false
-  let isDirectory = true
+  let state: TraversalState = 'existing_directory'
   let hops = 0
   while (pending.length > 0) {
     const segment = pending.shift()!
-    if (!isDirectory) {
+    if (state === 'existing_non_directory') {
       throw new E_BACKUP_UNSAFE(`path ${path} traverses a non-directory`)
     }
     if (segment === TRAILING_SLASH) continue
     if (segment === '.') {
-      if (isBeyondExistingPrefix)
+      if (state === 'missing_tail')
         throw new E_BACKUP_UNSAFE(`path ${path} has . after a missing folder`)
       continue
     }
     if (segment === '..') {
-      if (isBeyondExistingPrefix) {
+      if (state === 'missing_tail') {
         throw new E_BACKUP_UNSAFE(`path ${path} has .. after a missing folder`)
       }
       current = dirname(current)
       continue
     }
     const next = join(current, segment)
-    if (isBeyondExistingPrefix) {
+    if (state === 'missing_tail') {
       current = next
       continue
     }
     const stat = lstatSync(next, { throwIfNoEntry: false })
     if (!stat?.isSymbolicLink()) {
-      isBeyondExistingPrefix = stat === undefined
-      isDirectory = isBeyondExistingPrefix || !!stat?.isDirectory()
+      state =
+        stat === undefined
+          ? 'missing_tail'
+          : stat.isDirectory()
+            ? 'existing_directory'
+            : 'existing_non_directory'
       current = next
       continue
     }

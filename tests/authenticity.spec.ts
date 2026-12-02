@@ -1,5 +1,5 @@
 import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 import { generateKeyPairSync, verify } from 'node:crypto'
 import {
   chmodSync,
@@ -45,12 +45,11 @@ test.group('archive authenticity', (group) => {
     assert,
   }) => {
     const writes: string[] = []
-    InternalHooks.durability = (event, path) => {
+    using durabilityHook = new InternalHooks()
+    durabilityHook.onDurability((event, path) => {
       if (event === 'write') writes.push(path)
-    }
-    const bundle = await signer.create({ livePath }).finally(() => {
-      InternalHooks.durability = undefined
     })
+    const bundle = await signer.create({ livePath })
     const manifest = join(bundle.path, 'manifest.json')
     const signature = join(bundle.path, 'manifest.sig')
     assert.deepEqual(writes, [manifest, signature, join(bundle.path, 'READY')])
@@ -103,17 +102,14 @@ test.group('archive authenticity', (group) => {
     assert.equal(unsigned.verify().name, bundle.name)
     const target = join(root, 'staged.db')
     const restoreSteps: string[] = []
-    InternalHooks.step = (step) => restoreSteps.push(step)
-    try {
-      assert.throws(() => verifier.verify(), errors.E_BACKUP_INVALID, /signature is missing/)
-      assert.throws(
-        () => verifier.prepareRestore({ livePath, target }),
-        errors.E_BACKUP_INVALID,
-        /signature is missing/
-      )
-    } finally {
-      InternalHooks.step = undefined
-    }
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => restoreSteps.push(step))
+    assert.throws(() => verifier.verify(), errors.E_BACKUP_INVALID, /signature is missing/)
+    assert.throws(
+      () => verifier.prepareRestore({ livePath, target }),
+      errors.E_BACKUP_INVALID,
+      /signature is missing/
+    )
     assert.notInclude(restoreSteps, 'restore:checked')
     assert.isFalse(existsSync(target))
     unsigned.prepareRestore({ livePath, target })

@@ -1,24 +1,19 @@
 import { lstatSync, rmSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
+import { isNativeError } from 'node:util/types'
 import { assertDirectory } from './directory.ts'
 import { checkBundleForRetention, listBundleDirectoryNames } from './bundles.ts'
-import { InvalidArgumentsException, RuntimeException } from '@adonisjs/core/exceptions'
+import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
 import { resolveFilesystemPath } from './paths.ts'
+import { E_BACKUP_PRUNE_FAILURE } from './errors.ts'
 import { syncPath } from './fs.ts'
+import { BackupFailureRegistry } from './failure_details.ts'
 import { InternalHooks } from './internal_hooks.ts'
 import { acquireLock } from './lock.ts'
 import { READY } from './names.ts'
 import type { ArchiveAuthenticity, PruneProgress, PruneResult } from './types.ts'
 
 type PruneMutation = { phase: 'unchanged' } | { phase: 'needs_sync' }
-
-function attachProgress(error: unknown, progress: PruneProgress): Error {
-  const failure =
-    error instanceof Error && Object.isExtensible(error) && !Object.hasOwn(error, 'pruneProgress')
-      ? error
-      : new RuntimeException(String(error), { cause: error })
-  return Object.defineProperty(failure, 'pruneProgress', { value: progress })
-}
 
 /** A local permission refusal leaves a bundle for the operator to repair. Other I/O errors abort. */
 function removeBundleEntry(work: () => void, name: string, result: PruneResult): boolean {
@@ -31,6 +26,11 @@ function removeBundleEntry(work: () => void, name: string, result: PruneResult):
     result.failed.push({ name, reason: String(error) })
     return false
   }
+}
+
+function withPruneProgress(error: unknown, progress: PruneProgress): Error {
+  const failure = isNativeError(error) ? error : new E_BACKUP_PRUNE_FAILURE({ cause: error })
+  return BackupFailureRegistry.withPruneProgress(failure, progress)
 }
 
 export function pruneKeepProblem(keep: number): string | undefined {
@@ -46,14 +46,14 @@ export function pruneKeepProblem(keep: number): string | undefined {
  * unfinished bundle seen under the lock belongs to a create that crashed. Only directories
  * matching the bundle name pattern are touched. Unexpected verification errors abort before removal.
  * Unexpected removal errors abort further deletion. If removal or finalization fails, the
- * thrown error carries the observed `pruneProgress` when deletion was attempted.
+ * thrown error's details include observed `pruneProgress` when deletion was attempted.
  *
  * @example
  * ```ts
  * const result = pruneBundles({ directory: 'storage/backups', keep: 7 })
  * ```
  * @throws AggregateError propagated from lock acquisition or release, or created when multiple
- * failures are observed and the original failure is an aggregate or cannot carry cleanup diagnostics.
+ * failures are observed.
  */
 export function pruneBundles(input: {
   directory: string
@@ -132,25 +132,16 @@ export function pruneBundles(input: {
     lock.release()
   } catch (error) {
     if (failure) cleanupErrors.push(error)
-    else throw attachProgress(error, { ...result, archiveSyncFailed })
+    else throw withPruneProgress(error, { ...result, archiveSyncFailed })
   }
   if (!failure) return result
 
-  let { error } = failure
-  if (cleanupErrors.length) {
-    if (
-      !(error instanceof Error) ||
-      error instanceof AggregateError ||
-      !Object.isExtensible(error) ||
-      Object.hasOwn(error, 'resourceCleanupErrors')
-    ) {
-      error = new AggregateError([error, ...cleanupErrors], 'prune and cleanup failed', {
-        cause: error,
+  const error = cleanupErrors.length
+    ? BackupFailureRegistry.combine([failure.error, ...cleanupErrors], 'prune and cleanup failed', {
+        resourceCleanupErrors: cleanupErrors,
       })
-    }
-    Object.defineProperty(error, 'resourceCleanupErrors', { value: cleanupErrors })
-  }
+    : failure.error
   throw archive.mutation.phase === 'needs_sync'
-    ? attachProgress(error, { ...result, archiveSyncFailed })
+    ? withPruneProgress(error, { ...result, archiveSyncFailed })
     : error
 }

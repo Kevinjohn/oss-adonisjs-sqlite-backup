@@ -2,7 +2,7 @@
  * Independent review findings (F1-F11) and rules the review found untested (M1-M16).
  * Each test names the finding or mutation it pins.
  */
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
@@ -52,7 +52,6 @@ test.group('review findings', (group) => {
     live = join(root, 'live.db')
     directory = join(root, 'b')
     return () => {
-      InternalHooks.step = undefined
       cleanup()
     }
   })
@@ -263,20 +262,22 @@ test.group('review findings', (group) => {
     makeLiveDatabase(live).close()
     const a = await createBundle(prepared({ livePath: live, directory }))
     const b = await createBundle(prepared({ livePath: live, directory }))
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'list:read') rmSync(a.path, { recursive: true, force: true })
-    }
+    })
     assert.deepEqual(
       listBundles(directory).map((x) => x.name),
       [b.name]
     )
-    InternalHooks.step = (step) => {
+    using replacementHook = new InternalHooks()
+    replacementHook.onStep((step) => {
       if (step === 'verify:selected') {
         chmodSync(join(b.path, 'db.sqlite'), 0o600)
         unlinkSync(join(b.path, 'READY'))
         unlinkSync(join(b.path, 'db.sqlite'))
       }
-    }
+    })
     assert.equal(
       await readBackupErrorCode(() => verifyBundle(directory, b.name)),
       'E_BACKUP_NOT_FOUND'
@@ -307,18 +308,18 @@ test.group('rules the review found untested', (group) => {
     directory = join(root, 'b')
     makeLiveDatabase(live).close()
     return () => {
-      InternalHooks.step = undefined
       cleanup()
     }
   })
 
   test('M1: create checks the copy, not the live file', async ({ assert }) => {
-    InternalHooks.step = (step, file) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step, file) => {
       if (step === 'create:copied') {
         // Break an index inside the copy only; the live file stays clean.
         overwrite(file, 4096 * 3, 'zzzzzzzzzzzz')
       }
-    }
+    })
     assert.equal(
       await readBackupErrorCode(() => createBundle(prepared({ livePath: live, directory }))),
       'E_BACKUP_INVALID'

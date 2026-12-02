@@ -8,6 +8,7 @@ import {
 } from './bundles.ts'
 import { assertDirectory } from './directory.ts'
 import { E_BACKUP_INVALID, E_BACKUP_NOT_FOUND, E_BACKUP_UNSAFE } from './errors.ts'
+import { BackupFailureRegistry } from './failure_details.ts'
 import { syncPath } from './fs.ts'
 import { InternalHooks } from './internal_hooks.ts'
 import { DATABASE, READY } from './names.ts'
@@ -23,8 +24,7 @@ const existsIncludingDanglingSymlink = (path: string) =>
  * Stage a verified copy of a bundle at `target`. Never touches the live database and never swaps
  * it in: stopping the app and switching files is host policy. A concurrent prune can remove
  * the publication before it can be read or copied. A completed copy must pass verification.
- * @throws AggregateError when staging and cleanup both fail and the staging failure is
- * already an aggregate or cannot carry cleanup diagnostics.
+ * @throws AggregateError when staging and cleanup both fail, or propagated from staging.
  */
 export function prepareRestore(input: {
   directory: string
@@ -33,14 +33,7 @@ export function prepareRestore(input: {
   name?: string
   authenticity?: ArchiveAuthenticity
 }): { bundle: string; target: string } {
-  // resolveFilesystemPath drops a trailing slash after a missing segment, and the as-given check below would
-  // follow a dangling symlink through it.
-  if (input.target.endsWith('/')) {
-    throw new E_BACKUP_UNSAFE(
-      `restore target ${input.target} names a folder; give the file to create`
-    )
-  }
-  const target = resolveFilesystemPath(input.target)
+  const target = resolveFilesystemPath(input.target, 'restore_target')
   if (normalizeConfiguredSqliteFilename(target, 'better-sqlite3') !== target) {
     throw new E_BACKUP_UNSAFE(
       'restore target changes when opened by the SQLite verification driver'
@@ -132,16 +125,9 @@ export function prepareRestore(input: {
       for (const path of new Set([target, resolvedTargetPath]))
         if (matchesCreatedRestoreFile(path)) rmSync(path, { force: true })
     } catch (cleanupError) {
-      const failure =
-        error instanceof Error &&
-        !(error instanceof AggregateError) &&
-        Object.isExtensible(error) &&
-        !Object.hasOwn(error, 'cleanupError')
-          ? error
-          : new AggregateError([error, cleanupError], 'restore and cleanup failed', {
-              cause: error,
-            })
-      throw Object.defineProperty(failure, 'cleanupError', { value: cleanupError })
+      throw BackupFailureRegistry.combine([error, cleanupError], 'restore and cleanup failed', {
+        cleanupError,
+      })
     }
     throw error
   }

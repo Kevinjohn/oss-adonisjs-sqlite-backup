@@ -180,7 +180,8 @@ Override service methods with `using fake = await fakeSqliteBackup(app, { list: 
 
 Import `errors` from `@kevinjohn/adonisjs-sqlite-backup`. The package codes
 `E_BACKUP_LOCKED`, `E_BACKUP_SOURCE`, `E_BACKUP_INVALID`, `E_BACKUP_WRITE`, `E_BACKUP_UNSAFE`,
-`E_BACKUP_NOT_FOUND`, `E_BACKUP_DISABLED` and `E_BACKUP_OPERATOR_CLEANUP` all use status `500`.
+`E_BACKUP_NOT_FOUND`, `E_BACKUP_DISABLED`, `E_BACKUP_OPERATOR_CLEANUP` and
+`E_BACKUP_PRUNE_FAILURE` all use status `500`.
 
 ## Where to go next
 

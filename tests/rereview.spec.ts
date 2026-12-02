@@ -2,7 +2,7 @@ import { readBackupErrorCode, prepared } from './helpers.ts'
 /**
  * Re-review findings (phase 6). Each test names the finding or mutation it pins.
  */
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 import {
   chmodSync,
   existsSync,
@@ -31,7 +31,6 @@ test.group('re-review', (group) => {
     live = join(root, 'live.db')
     directory = join(root, 'b')
     return () => {
-      InternalHooks.step = undefined
       cleanup()
     }
   })
@@ -110,9 +109,10 @@ test.group('re-review', (group) => {
   }) => {
     makeLiveDatabase(live).close()
     mkdirSync(directory)
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'create:naming') chmodSync(directory, 0o500)
-    }
+    })
     try {
       assert.equal(
         await readBackupErrorCode(() => createBundle(prepared({ livePath: live, directory }))),
@@ -157,23 +157,25 @@ test.group('re-review', (group) => {
     writeFileSync(lockPath, 'not a database, but long enough to be read as a header....')
     const victim = join(root, 'victim.txt')
     writeFileSync(victim, 'keep me')
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'lock:damaged') {
         unlinkSync(lockPath)
         symlinkSync(victim, lockPath)
       }
-    }
+    })
     assert.equal(await readBackupErrorCode(() => acquireLock(directory)), 'E_BACKUP_UNSAFE')
     assert.equal(readFileSync(victim, 'utf8'), 'keep me')
     // A FIFO swapped in is refused at once instead of blocking the open.
     unlinkSync(lockPath)
     writeFileSync(lockPath, 'not a database, but long enough to be read as a header....')
-    InternalHooks.step = (step) => {
+    using replacementHook = new InternalHooks()
+    replacementHook.onStep((step) => {
       if (step === 'lock:damaged') {
         unlinkSync(lockPath)
         execFileSync('mkfifo', [lockPath])
       }
-    }
+    })
     assert.equal(await readBackupErrorCode(() => acquireLock(directory)), 'E_BACKUP_UNSAFE')
   }).timeout(10_000)
 
@@ -182,12 +184,13 @@ test.group('re-review', (group) => {
   }) => {
     makeLiveDatabase(live).close()
     const b = await createBundle(prepared({ livePath: live, directory }))
-    InternalHooks.step = (step) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step) => {
       if (step === 'verify:listed') {
         chmodSync(join(b.path, 'READY'), 0o600)
         unlinkSync(join(b.path, 'READY'))
       }
-    }
+    })
     assert.equal(await readBackupErrorCode(() => verifyBundle(directory)), 'E_BACKUP_NOT_FOUND')
   })
 })

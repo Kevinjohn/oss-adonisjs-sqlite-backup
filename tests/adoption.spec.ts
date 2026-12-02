@@ -1,4 +1,4 @@
-import { test } from '@japa/runner'
+import { testWithHooks as test } from './helpers.ts'
 import {
   chmodSync,
   existsSync,
@@ -39,7 +39,6 @@ test.group('host adoption contracts', (group) => {
     live = join(root, 'live.db')
     directory = join(root, 'backups')
     return () => {
-      InternalHooks.step = undefined
       cleanup()
     }
   })
@@ -104,16 +103,17 @@ test.group('host adoption contracts', (group) => {
       assert.match(inTransaction.message, /open transaction/)
       assert.isTrue(database.inTransaction)
       database.exec('COMMIT')
-      InternalHooks.step = (step) => {
+      using copyHook = new InternalHooks()
+      copyHook.onStep((step) => {
         if (step === 'create:copied') throw new Error('injected copy failure')
-      }
+      })
       await assert.rejects(
         () => createBundle({ source: { database }, directory }),
         /injected copy failure/
       )
       database.exec("INSERT INTO items(body) VALUES ('still usable')")
       assert.deepEqual(database.prepare('SELECT count(*) AS n FROM items').get(), { n: 201 })
-      InternalHooks.step = undefined
+      copyHook[Symbol.dispose]()
       assert.equal(
         await readBackupErrorCode(() => createBundle({ livePath: live, directory })),
         'E_BACKUP_SOURCE'
@@ -270,7 +270,8 @@ test.group('host adoption contracts', (group) => {
       )
       assert.isFalse(existsSync(join(root, 'invalid.db')))
     }
-    InternalHooks.step = (step, file) => {
+    using stepHook = new InternalHooks()
+    stepHook.onStep((step, file) => {
       if (step === 'create:copied') {
         const copy = openDatabase(file)
         try {
@@ -279,7 +280,7 @@ test.group('host adoption contracts', (group) => {
           copy.close()
         }
       }
-    }
+    })
     await assert.rejects(() => service.create(), /migration journal custom_journal mismatch/)
   })
 
@@ -316,22 +317,25 @@ test.group('host adoption contracts', (group) => {
       ]
     )
     mkdirSync(join(directory, 'bak-utc-20300101-000001-000'))
-    InternalHooks.step = (step, path) => {
+    using publicationHook = new InternalHooks()
+    publicationHook.onStep((step, path) => {
       if (step === 'list:ready' && path === first.path) rmSync(join(path, 'READY'))
-    }
+    })
     assert.doesNotThrow(() => {
       assert.deepEqual(
         listBundles(directory).map((bundle) => bundle.name),
         [second.name]
       )
     })
-    InternalHooks.step = (step, path) => {
+    publicationHook[Symbol.dispose]()
+    using manifestHook = new InternalHooks()
+    manifestHook.onStep((step, path) => {
       if (step === 'list:ready') rmSync(join(path, 'manifest.json'))
-    }
+    })
     assert.doesNotThrow(() => {
       assert.deepEqual(listBundles(directory), [])
     })
-    InternalHooks.step = undefined
+    manifestHook[Symbol.dispose]()
     assert.equal(await readBackupErrorCode(() => listBundles(directory)), 'E_BACKUP_INVALID')
     writeFileSync(join(second.path, 'manifest.json'), '{')
     assert.equal(await readBackupErrorCode(() => listBundles(directory)), 'E_BACKUP_INVALID')

@@ -1,10 +1,10 @@
 import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
-import { assertArchiveAuthenticity } from './authenticity.ts'
+import { resolveArchiveAuthenticity } from './authenticity.ts'
 import type { BackupConfig, BackupConfigInput } from './types.ts'
 import { assertLockTimeout } from './lock.ts'
 
 /**
- * Validate `config/backup.ts` and apply defaults.
+ * Validate `config/backup.ts` and return a frozen copy with defaults.
  *
  * @example
  * ```ts
@@ -32,14 +32,22 @@ export function defineConfig(input: BackupConfigInput): BackupConfig {
   }
   const lockTimeoutMs = input.lockTimeoutMs ?? 0
   assertLockTimeout(lockTimeoutMs)
-  const { authenticity } = input
-  assertArchiveAuthenticity(authenticity)
-  return {
+  const capability = resolveArchiveAuthenticity(input.authenticity)
+  const authenticity =
+    capability.mode === 'unsigned'
+      ? {}
+      : {
+          authenticity: Object.freeze({
+            verificationKey: capability.verificationKey,
+            ...(capability.mode === 'sign_and_verify' ? { signingKey: capability.signingKey } : {}),
+          }),
+        }
+  return Object.freeze({
     connection: input.connection,
     directory: input.directory ?? '',
     keep,
     lockTimeoutMs,
     requireWal: input.requireWal ?? false,
-    ...(authenticity === undefined ? {} : { authenticity }),
-  }
+    ...authenticity,
+  })
 }
