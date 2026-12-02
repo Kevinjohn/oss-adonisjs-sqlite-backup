@@ -62,31 +62,76 @@ export function listBundleDirectoryNames(directory: string): string[] {
     .sort()
 }
 
+type Publication =
+  { state: 'unpublished'; bundle: BundleLocation } | { state: 'published'; bundle: BundleLocation }
+
+/** Observe the marker itself, including an invalid marker that verification must diagnose. */
+function observePublication(bundle: BundleLocation): Publication {
+  return lstatSync(join(bundle.path, READY), { throwIfNoEntry: false })
+    ? { state: 'published', bundle }
+    : { state: 'unpublished', bundle }
+}
+
+type PublicationRead<T> = { state: 'read'; value: T } | { state: 'pruned'; cause: unknown }
+
+function readPublication<T>(publication: Publication, read: () => T): PublicationRead<T> {
+  try {
+    return { state: 'read', value: read() }
+  } catch (cause) {
+    if (publication.state === 'unpublished') throw cause
+    let current: Publication
+    try {
+      current = observePublication(publication.bundle)
+    } catch {
+      // The diagnostic lookup could not establish that the publication was pruned.
+      throw cause
+    }
+    if (current.state === 'unpublished') return { state: 'pruned', cause }
+    throw cause
+  }
+}
+
 /**
- * Published bundles only (READY present), oldest first. Name order is creation order.
+ * Read a selected bundle, distinguishing an unfinished bundle from one unpublished by prune.
  */
+export function readSelectedPublication<T>(publication: Publication, read: () => T): T {
+  const result = readPublication(publication, read)
+  if (result.state === 'pruned') {
+    throw new E_BACKUP_NOT_FOUND(`bundle ${publication.bundle.name} was pruned`, {
+      cause: result.cause,
+    })
+  }
+  return result.value
+}
+
+/** Published bundles only, oldest first. Name order is creation order. */
 export function listBundles(folder: string): BundleSummary[] {
   const directory = resolveFilesystemPath(folder)
   return listBundleDirectoryNames(directory).flatMap((name) => {
     const bundle = { name, path: join(directory, name) }
-    if (!existsSync(join(bundle.path, READY))) return []
-    const hadManifest = existsSync(join(bundle.path, MANIFEST))
+    const publication = observePublication(bundle)
+    if (publication.state === 'unpublished') return []
+    const manifestPath = join(bundle.path, MANIFEST)
+    const manifestObservation = existsSync(manifestPath) ? 'present' : 'missing'
     InternalHooks.step?.('list:ready', bundle.path)
-    try {
-      return [{ ...bundle, createdAt: readManifest(bundle).createdAt }]
-    } catch (error) {
-      if (
-        !existsSync(join(bundle.path, READY)) ||
-        (hadManifest && !existsSync(join(bundle.path, MANIFEST)))
-      )
-        return []
-      throw error
-    }
+    const result = readPublication(publication, () => {
+      try {
+        return { state: 'read', createdAt: readManifest(bundle).createdAt } as const
+      } catch (error) {
+        if (manifestObservation === 'present' && !existsSync(manifestPath)) {
+          return { state: 'manifest_vanished' } as const
+        }
+        throw error
+      }
+    })
+    return result.state === 'read' && result.value.state === 'read'
+      ? [{ ...bundle, createdAt: result.value.createdAt }]
+      : []
   })
 }
 
 /** Pick a bundle by name (a real directory, never a symlink), or the newest READY bundle. */
-export function requireSelectedBundle(directory: string, name?: string): BundleLocation {
+export function requireSelectedBundle(directory: string, name?: string): Publication {
   if (name !== undefined) {
     requireBundleTimestamp(name)
     const path = join(directory, name)
@@ -95,13 +140,17 @@ export function requireSelectedBundle(directory: string, name?: string): BundleL
     if (!stat.isDirectory()) {
       throw new E_BACKUP_UNSAFE(`${name} is not a bundle directory`)
     }
-    return { name, path }
+    const publication = observePublication({ name, path })
+    if (publication.state === 'unpublished' && !lstatSync(path, { throwIfNoEntry: false })) {
+      throw new E_BACKUP_NOT_FOUND(`bundle ${name} was pruned`)
+    }
+    return publication
   }
-  const newest = listBundleDirectoryNames(directory)
-    .filter((entry) => existsSync(join(directory, entry, READY)))
-    .at(-1)
-  if (!newest) throw new E_BACKUP_NOT_FOUND(`no READY bundle in ${directory}`)
-  return { name: newest, path: join(directory, newest) }
+  for (const entry of listBundleDirectoryNames(directory).reverse()) {
+    const publication = observePublication({ name: entry, path: join(directory, entry) })
+    if (publication.state === 'published') return publication
+  }
+  throw new E_BACKUP_NOT_FOUND(`no READY bundle in ${directory}`)
 }
 
 function isMigrationManifest(value: unknown): value is NonNullable<BundleManifest['migrations']> {
@@ -235,21 +284,41 @@ export function verifyBundle(
   authenticity?: ArchiveAuthenticity
 ): BundleLocation {
   const directory = resolveFilesystemPath(folder)
-  const bundle = requireSelectedBundle(directory, name)
+  const publication = requireSelectedBundle(directory, name)
+  const { bundle } = publication
   InternalHooks.step?.('verify:listed', bundle.path)
-  // Default selection saw READY; a concurrent unpublish is reported as NOT_FOUND.
-  const wasReady = name === undefined || existsSync(join(bundle.path, READY))
   InternalHooks.step?.('verify:selected', bundle.path)
-  try {
+  return readSelectedPublication(publication, () => {
     assertBundleContents(bundle, authenticity)
     return bundle
-  } catch (error) {
-    if (wasReady && !existsSync(join(bundle.path, READY))) {
-      throw new E_BACKUP_NOT_FOUND(`bundle ${bundle.name} was pruned`, {
-        cause: error,
-      })
-    }
-    throw error
+  })
+}
+
+type BundleChronology =
+  | { state: 'first' }
+  | { state: 'following'; newestStamp: number }
+  | { state: 'clock_refused'; newest: string }
+
+function readBundleChronology(directory: string, clock: number): BundleChronology {
+  const newest = listBundleDirectoryNames(directory).at(-1)
+  if (!newest) return { state: 'first' }
+  const newestStamp = requireBundleTimestamp(newest)
+  return newestStamp > clock + MAX_FUTURE_MS
+    ? { state: 'clock_refused', newest }
+    : { state: 'following', newestStamp }
+}
+
+function nextBundleName(directory: string, clock: number): string {
+  const chronology = readBundleChronology(directory, clock)
+  switch (chronology.state) {
+    case 'clock_refused':
+      throw new E_BACKUP_UNSAFE(
+        `newest bundle ${chronology.newest} is dated more than 24 h after the clock; fix the clock or move it`
+      )
+    case 'following':
+      return requireFormattedBundleName(Math.max(clock, chronology.newestStamp + 1))
+    case 'first':
+      return requireFormattedBundleName(clock)
   }
 }
 
@@ -356,15 +425,7 @@ export async function createBundle(
     // Names must stay strictly increasing even if the clock steps back, because prune orders by
     // name. A newest bundle far in the future is a stray or a wrong clock: refuse, do not follow it.
     const clock = now()
-    const newest = listBundleDirectoryNames(directory).at(-1)
-    const newestStamp = newest ? requireBundleTimestamp(newest) : Number.NEGATIVE_INFINITY
-    if (newestStamp > clock + MAX_FUTURE_MS) {
-      throw new E_BACKUP_UNSAFE(
-        `newest bundle ${newest} is dated more than 24 h after the clock; fix the clock or move it`
-      )
-    }
-    const stamp = Math.max(clock, newestStamp + 1)
-    const name = requireFormattedBundleName(stamp)
+    const name = nextBundleName(directory, clock)
     const bundlePath = join(directory, name)
     InternalHooks.step?.('create:naming', directory)
     try {

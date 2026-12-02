@@ -101,6 +101,7 @@ export class BackupArchive {
    *   target: 'storage/recovered.sqlite',
    * })
    * ```
+   * @throws AggregateError propagated from restore preparation.
    */
   prepareRestore(options: { target: string; livePath: string; name?: string }) {
     return prepareRestore({

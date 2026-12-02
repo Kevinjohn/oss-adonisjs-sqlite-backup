@@ -1,7 +1,7 @@
 import { BACKUP_ERROR_CODES, errors } from '../index.ts'
 import { prepared } from './helpers.ts'
 import { test } from '@japa/runner'
-import {
+import fs, {
   chmodSync,
   copyFileSync,
   existsSync,
@@ -13,12 +13,15 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
+import { mock } from 'node:test'
 import { createBundle, verifyBundle } from '../src/bundles.ts'
 import { acquireLock } from '../src/lock.ts'
 import { InternalHooks } from '../src/internal_hooks.ts'
 import { openDatabase } from '../src/native.ts'
 import { prepareRestore } from '../src/restore.ts'
+import { pruneBundles } from '../src/prune.ts'
 import { countItems, makeLiveDatabase, overwrite, createTemporaryRoot } from './helpers.ts'
 
 const readBackupErrorCode = (fn: () => unknown) => {
@@ -316,6 +319,161 @@ test.group('verify and prepareRestore', (group) => {
       'E_BACKUP_INVALID'
     )
   })
+
+  function beforeManifestRead(action: () => void) {
+    const originalStat = fs.statSync
+    let staged = true
+    const stat = mock.method(fs, 'statSync', (...args: Parameters<typeof originalStat>) => {
+      if (staged && args[0] === join(path, 'READY')) {
+        staged = false
+        action()
+      }
+      return originalStat(...args)
+    })
+    syncBuiltinESMExports()
+    return () => {
+      stat.mock.restore()
+      syncBuiltinESMExports()
+    }
+  }
+
+  test('restore reports a named publication pruned before reading its manifest', async ({
+    assert,
+  }) => {
+    const target = join(root, 'diana-prince.db')
+    const retained = await createBundle(prepared({ livePath: live, directory }))
+    const restoreStat = beforeManifestRead(() => pruneBundles({ directory, keep: 1 }))
+    try {
+      assert.equal(
+        readBackupErrorCode(() => prepareRestore({ directory, target, livePath: live, name })),
+        'E_BACKUP_NOT_FOUND'
+      )
+      assert.isFalse(existsSync(target))
+      assert.equal(verifyBundle(directory).name, retained.name)
+    } finally {
+      restoreStat()
+    }
+  })
+
+  test('restore reports a named directory pruned during its first READY lookup', async ({
+    assert,
+  }) => {
+    const target = join(root, 'diana-prince.db')
+    const retained = await createBundle(prepared({ livePath: live, directory }))
+    const marker = join(path, 'READY')
+    const originalLstat = fs.lstatSync
+    let staged = true
+    const lstat = mock.method(fs, 'lstatSync', (...args: Parameters<typeof originalLstat>) => {
+      if (staged && args[0] === marker) {
+        staged = false
+        pruneBundles({ directory, keep: 1 })
+      }
+      return originalLstat(...args)
+    })
+    syncBuiltinESMExports()
+    try {
+      assert.equal(
+        readBackupErrorCode(() => prepareRestore({ directory, target, livePath: live, name })),
+        'E_BACKUP_NOT_FOUND'
+      )
+      assert.isFalse(existsSync(target))
+      assert.equal(verifyBundle(directory).name, retained.name)
+    } finally {
+      lstat.mock.restore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  test('verify keeps the original read error when the READY recheck fails', ({ assert }) => {
+    const marker = join(path, 'READY')
+    const originalLstat = fs.lstatSync
+    const originalStat = fs.statSync
+    const primary = Object.assign(new Error('Clark Kent initial READY I/O failure'), {
+      code: 'EIO',
+    })
+    const diagnostic = Object.assign(new Error('Clark Kent READY recheck failed'), { code: 'EIO' })
+    let reads = 0
+    const lstat = mock.method(fs, 'lstatSync', (...args: Parameters<typeof originalLstat>) => {
+      if (args[0] === marker && ++reads === 2) throw diagnostic
+      return originalLstat(...args)
+    })
+    const stat = mock.method(fs, 'statSync', (...args: Parameters<typeof originalStat>) => {
+      if (args[0] === marker) throw primary
+      return originalStat(...args)
+    })
+    syncBuiltinESMExports()
+    try {
+      let failure: unknown
+      try {
+        verifyBundle(directory, name)
+      } catch (error) {
+        failure = error
+      }
+      assert.equal(reads, 2)
+      assert.instanceOf(failure, errors.E_BACKUP_INVALID)
+      assert.strictEqual((failure as Error).cause, primary)
+    } finally {
+      lstat.mock.restore()
+      stat.mock.restore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  test('restore distinguishes an unfinished named bundle from a pruned selected publication', ({
+    assert,
+  }) => {
+    const target = join(root, 'clark-kent.db')
+    const restoreStat = beforeManifestRead(() => unlinkSync(join(path, 'READY')))
+    try {
+      assert.equal(
+        readBackupErrorCode(() => prepareRestore({ directory, target, livePath: live })),
+        'E_BACKUP_NOT_FOUND'
+      )
+      assert.equal(
+        readBackupErrorCode(() => prepareRestore({ directory, target, livePath: live, name })),
+        'E_BACKUP_INVALID'
+      )
+      assert.isFalse(existsSync(target))
+    } finally {
+      restoreStat()
+    }
+  })
+
+  for (const [kind, primary] of [
+    ['a non-Error', undefined],
+    ['a frozen', Object.freeze(new Error('Diana Prince staging failed'))],
+    ['an aggregate', new AggregateError([new Error('Diana Prince staging failed')])],
+  ] as const) {
+    test(`restore preserves ${kind} failure when cleanup fails`, ({ assert }) => {
+      const stage = join(root, 'diana-prince')
+      mkdirSync(stage)
+      const target = join(stage, 'restored.db')
+      InternalHooks.durability = (event, file) => {
+        if (event !== 'sync' || file !== target) return
+        chmodSync(stage, 0o500)
+        throw primary
+      }
+      try {
+        let failure: unknown
+        try {
+          prepareRestore({ directory, target, livePath: live, name })
+        } catch (error) {
+          failure = error
+        }
+        assert.instanceOf(failure, AggregateError)
+        assert.notStrictEqual(failure, primary)
+        assert.lengthOf((failure as AggregateError).errors, 2)
+        assert.strictEqual((failure as AggregateError).errors[0], primary)
+        assert.strictEqual((failure as Error).cause, primary)
+        const cleanupError = (failure as { cleanupError: NodeJS.ErrnoException }).cleanupError
+        assert.equal(cleanupError.code, 'EACCES')
+        assert.strictEqual((failure as AggregateError).errors[1], cleanupError)
+      } finally {
+        InternalHooks.durability = undefined
+        chmodSync(stage, 0o700)
+      }
+    })
+  }
 
   test('reports a bundle pruned after selection as not found', async ({ assert }) => {
     const target = join(root, 'pruned-stage.db')

@@ -130,8 +130,15 @@ function replica(db: Database) {
     readClient: { destroy(): Promise<void>; client: { pool: EventEmitter } }
     ready: boolean
     listenerCount(event: string): number
+    emit(event: string, ...args: unknown[]): boolean
   }
   return { manager, connection }
+}
+
+function confirmedOperator(db: Database) {
+  const operator = new OperatorDatabase(db)
+  operator.databasePath(true)
+  return operator
 }
 
 test.group('OperatorDatabase.run', (group) => {
@@ -142,13 +149,33 @@ test.group('OperatorDatabase.run', (group) => {
     return temp.cleanup
   })
 
+  test('requires a completed confirmation on the instance before opening any connection', async ({
+    assert,
+  }) => {
+    const live = join(root, 'diana-prince.db')
+    const db = lucid(live)
+    const operator = new OperatorDatabase(db)
+    assert.throws(() => operator.databasePath(true), errors.E_BACKUP_SOURCE)
+    openDatabase(live).close()
+    try {
+      await assert.rejects(() => operator.run(async () => 'entered'), /databasePath\(true\)/)
+      assert.isFalse(db.manager.isConnected(db.primaryConnectionName))
+      confirmedOperator(db)
+      await assert.rejects(() => operator.run(async () => 'entered'), /databasePath\(true\)/)
+      operator.databasePath(true)
+      assert.equal(await operator.run(async () => 'confirmed'), 'confirmed')
+    } finally {
+      await db.manager.closeAll()
+    }
+  })
+
   test('pins the Lucid handle across ordinary queries and transactions', async ({ assert }) => {
     const live = join(root, 'live.db')
     const seed = openDatabase(live)
     seed.exec('CREATE TABLE heroes (name TEXT)')
     seed.close()
     const db = lucid(live)
-    const result = await new OperatorDatabase(db).run(async (handle) => {
+    const result = await confirmedOperator(db).run(async (handle) => {
       handle.exec("CREATE TEMP TABLE marker (value TEXT); INSERT INTO marker VALUES ('pinned')")
       const other = openDatabase(live, { timeout: 0 })
       try {
@@ -179,7 +206,7 @@ test.group('OperatorDatabase.run', (group) => {
     prepareDirectory(directory)
     const db = lucid(live)
     let borrowed!: ReturnType<typeof openDatabase>
-    const result = await new OperatorDatabase(db).run(async (handle) => {
+    const result = await confirmedOperator(db).run(async (handle) => {
       borrowed = handle as typeof borrowed
       const other = openDatabase(live, { timeout: 0 })
       try {
@@ -215,20 +242,27 @@ test.group('OperatorDatabase.run', (group) => {
     const holder = openDatabase(live)
     holder.exec('CREATE TABLE heroes (name TEXT); BEGIN IMMEDIATE')
     const db = lucid(live)
+    const { connection } = replica(db)
+    const operator = confirmedOperator(db)
     try {
       await assert.rejects(
-        () => new OperatorDatabase(db).run(async () => assert.fail('entered')),
+        () => operator.run(async () => assert.fail('entered')),
         errors.E_BACKUP_LOCKED,
         /Another process holds/
       )
-    } finally {
+      assert.isTrue(connection.ready)
+      assert.isTrue(db.manager.isConnected('replica'))
+      assert.isTrue(db.manager.isConnected(db.primaryConnectionName))
       holder.exec('ROLLBACK')
+      assert.equal(await operator.run(async () => 'retried'), 'retried')
+    } finally {
       holder.close()
+      await db.manager.closeAll()
     }
     const idle = openDatabase(live)
     const next = lucid(live)
     try {
-      assert.equal(await new OperatorDatabase(next).run(async () => 'entered'), 'entered')
+      assert.equal(await confirmedOperator(next).run(async () => 'entered'), 'entered')
     } finally {
       idle.close()
     }
@@ -242,7 +276,7 @@ test.group('OperatorDatabase.run', (group) => {
       used: unknown[]
       check(): void
     }
-    await new OperatorDatabase(db).run(async (handle) => {
+    await confirmedOperator(db).run(async (handle) => {
       const client = db.connection().getWriteClient().client as unknown as {
         pool: { used: unknown[]; check(): void }
       }
@@ -266,7 +300,7 @@ test.group('OperatorDatabase.run', (group) => {
     const live = join(root, 'live.db')
     openDatabase(live).close()
     const db = lucid(live, { maxConnectionLifetimeMillis: 50 })
-    await new OperatorDatabase(db).run(async (handle) => {
+    await confirmedOperator(db).run(async (handle) => {
       handle.exec("CREATE TEMP TABLE marker (value TEXT); INSERT INTO marker VALUES ('same')")
       ;(handle as typeof handle & { __knexLifetimeLimit: number }).__knexLifetimeLimit =
         performance.now() - 1
@@ -286,7 +320,7 @@ test.group('OperatorDatabase.run', (group) => {
     seed.exec('CREATE TABLE heroes (name TEXT)')
     seed.close()
     const db = lucid(live)
-    await new OperatorDatabase(db).run(async () => {
+    await confirmedOperator(db).run(async () => {
       const trx = await db.transaction()
       await trx.table('heroes').insert({ name: 'rolled back' })
       const client = db.connection().getWriteClient().client as unknown as {
@@ -331,7 +365,7 @@ test.group('OperatorDatabase.run', (group) => {
     const knex = db.connection().getWriteClient().client as unknown as { destroy(): Promise<void> }
     const original = knex.destroy.bind(knex)
     try {
-      await new OperatorDatabase(db).run(async (borrowed) => {
+      await confirmedOperator(db).run(async (borrowed) => {
         handle = borrowed as typeof handle
         knex.destroy = async () => {
           throw failure
@@ -361,7 +395,7 @@ test.group('OperatorDatabase.run', (group) => {
         done()
       },
     })
-    await new OperatorDatabase(db).run(async () => {
+    await confirmedOperator(db).run(async () => {
       allowed = false
       await assert.rejects(
         () => db.table('heroes').insert({ name: 'forbidden' }),
@@ -398,7 +432,7 @@ test.group('OperatorDatabase.run', (group) => {
         done()
       },
     })
-    await new OperatorDatabase(db).run(async () => {
+    await confirmedOperator(db).run(async () => {
       reject = true
       try {
         await db.table('heroes').insert({ name: 'forbidden' })
@@ -442,7 +476,7 @@ test.group('OperatorDatabase.run', (group) => {
       },
     })
     try {
-      await new OperatorDatabase(db).run(async () => 'done')
+      await confirmedOperator(db).run(async () => 'done')
       assert.fail('Expected read shutdown failure')
     } catch (error) {
       assert.equal(error, sentinel)
@@ -469,13 +503,186 @@ test.group('OperatorDatabase.run', (group) => {
     })
     Object.defineProperty(read, 'destroy', { configurable: true, value: async () => {} })
     try {
-      await assert.rejects(() => new OperatorDatabase(db).run(async () => 'done'), /replica.*read/)
+      await assert.rejects(
+        () => confirmedOperator(db).run(async () => 'done'),
+        errors.E_BACKUP_OPERATOR_CLEANUP,
+        /replica.*read/
+      )
       assert.isTrue(writeCompleted)
       assert.isTrue(connection.ready)
       assert.equal(connection.listenerCount('disconnect:error'), 0)
     } finally {
       Object.defineProperty(read, 'destroy', readDestroyProperty)
       await readDestroy()
+    }
+  })
+
+  test('reports a silent write pool when the read pool reports multiple failures', async ({
+    assert,
+  }) => {
+    const live = join(root, 'barbara-gordon.db')
+    openDatabase(live).close()
+    const db = lucid(live)
+    const { connection } = replica(db)
+    const write = connection.client
+    const read = connection.readClient
+    const writeDescriptor = Object.getOwnPropertyDescriptor(write, 'destroy')!
+    const readDescriptor = Object.getOwnPropertyDescriptor(read, 'destroy')!
+    const destroyWrite = write.destroy.bind(write)
+    const destroyRead = read.destroy.bind(read)
+    const disconnectFailure = new Error('Barbara Gordon read disconnect failed')
+    const clientFailure = new Error('Barbara Gordon read client cleanup failed')
+    Object.defineProperty(write, 'destroy', { configurable: true, value: async () => {} })
+    Object.defineProperty(read, 'destroy', {
+      configurable: true,
+      value: async () => {
+        connection.emit('disconnect:error', disconnectFailure)
+        throw clientFailure
+      },
+    })
+    try {
+      let failure: unknown
+      try {
+        await confirmedOperator(db).run(async () => 'done')
+      } catch (error) {
+        failure = error
+      }
+      assert.instanceOf(failure, AggregateError)
+      const failures = (failure as AggregateError).errors
+      assert.deepEqual(failures.slice(0, 2), [disconnectFailure, clientFailure])
+      assert.lengthOf(failures, 3)
+      assert.match((failures[2] as Error).message, /replica pool cleanup incomplete: write$/)
+    } finally {
+      Object.defineProperty(write, 'destroy', writeDescriptor)
+      Object.defineProperty(read, 'destroy', readDescriptor)
+      await destroyWrite()
+      await destroyRead()
+      await db.manager.closeAll()
+    }
+  })
+
+  test('preserves a Knex rejection and waits for a sibling after a Lucid listener throws', async ({
+    assert,
+  }) => {
+    const live = join(root, 'barbara-gordon.db')
+    openDatabase(live).close()
+    const db = lucid(live)
+    const primary = db.connection().getWriteClient().client.pool as unknown as {
+      destroy(): Promise<unknown>
+    }
+    const primaryConnection = db.manager.get(db.primaryConnectionName)!.connection!
+    const { connection: sibling } = replica(db)
+    const primaryFailure = new Error('Barbara Gordon primary pool failed')
+    const listenerFailure = new Error('Barbara Gordon Lucid listener failed')
+    const siblingFailure = new Error('Barbara Gordon sibling pool failed')
+    const listenerCalled = Promise.withResolvers<void>()
+    const siblingStarted = Promise.withResolvers<void>()
+    const finishSibling = Promise.withResolvers<void>()
+    const directClose = db.manager.close.bind(db.manager)
+    db.manager.close = directClose
+    const destroyPrimary = primary.destroy.bind(primary)
+    primary.destroy = async () => {
+      throw primaryFailure
+    }
+    const throwingListener = () => {
+      listenerCalled.resolve()
+      throw listenerFailure
+    }
+    primaryConnection.on('disconnect:error', throwingListener)
+    const write = sibling.client
+    const read = sibling.readClient
+    const writeDescriptor = Object.getOwnPropertyDescriptor(write, 'destroy')!
+    const readDescriptor = Object.getOwnPropertyDescriptor(read, 'destroy')!
+    const destroyWrite = write.destroy.bind(write)
+    const destroyRead = read.destroy.bind(read)
+    Object.defineProperty(write, 'destroy', {
+      configurable: true,
+      value: async () => {
+        siblingStarted.resolve()
+        await finishSibling.promise
+        await destroyWrite()
+      },
+    })
+    Object.defineProperty(read, 'destroy', {
+      configurable: true,
+      value: async () => {
+        throw siblingFailure
+      },
+    })
+    let handle!: NativeDatabase & { open: boolean }
+    let complete = false
+    const outcome = confirmedOperator(db)
+      .run(async (borrowed) => {
+        handle = borrowed as typeof handle
+      })
+      .then(
+        () => {
+          complete = true
+          return undefined
+        },
+        (error: unknown) => {
+          complete = true
+          return error
+        }
+      )
+    try {
+      await Promise.all([listenerCalled.promise, siblingStarted.promise])
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      assert.isFalse(complete)
+      assert.isTrue(handle.open)
+      const other = openDatabase(live, { timeout: 0 })
+      try {
+        assert.throws(() => other.exec('BEGIN EXCLUSIVE'), /locked/)
+      } finally {
+        other.close()
+      }
+      finishSibling.resolve()
+      const failure = await outcome
+      assert.instanceOf(failure, AggregateError)
+      const failures = (failure as AggregateError).errors
+      assert.lengthOf(failures, 3)
+      assert.strictEqual(failures[0], primaryFailure)
+      assert.strictEqual(failures[1], listenerFailure)
+      assert.strictEqual(failures[2], siblingFailure)
+      assert.isFalse(handle.open)
+      assert.strictEqual(db.manager.close, directClose)
+    } finally {
+      finishSibling.resolve()
+      await outcome
+      primaryConnection.removeListener('disconnect:error', throwingListener)
+      primary.destroy = destroyPrimary
+      Object.defineProperty(write, 'destroy', writeDescriptor)
+      Object.defineProperty(read, 'destroy', readDescriptor)
+      await destroyPrimary()
+      await destroyRead()
+      await db.manager.closeAll()
+    }
+  })
+
+  test('still closes managed connections when a pool observer cannot be installed', async ({
+    assert,
+  }) => {
+    const live = join(root, 'barbara-gordon.db')
+    openDatabase(live).close()
+    const db = lucid(live)
+    const { connection } = replica(db)
+    Object.defineProperty(connection.client, 'destroy', { configurable: false })
+    let handle!: NativeDatabase & { open: boolean }
+    try {
+      await assert.rejects(
+        () =>
+          confirmedOperator(db).run(async (borrowed) => {
+            handle = borrowed as typeof handle
+          }),
+        TypeError,
+        /Cannot redefine property: destroy/
+      )
+      assert.isFalse(handle.open)
+      assert.isFalse(db.manager.isConnected(db.primaryConnectionName))
+      assert.isFalse(db.manager.isConnected('replica'))
+      assert.equal(connection.listenerCount('disconnect:error'), 0)
+    } finally {
+      await db.manager.closeAll()
     }
   })
 
@@ -487,7 +694,7 @@ test.group('OperatorDatabase.run', (group) => {
     const completed: string[] = []
     connection.client.client.pool.on('poolDestroySuccess', () => completed.push('write'))
     connection.readClient.client.pool.on('poolDestroySuccess', () => completed.push('read'))
-    assert.equal(await new OperatorDatabase(db).run(async () => 'done'), 'done')
+    assert.equal(await confirmedOperator(db).run(async () => 'done'), 'done')
     assert.deepEqual(completed, ['write', 'read'])
     assert.equal(connection.listenerCount('disconnect:error'), 0)
   })
@@ -504,13 +711,13 @@ test.group('OperatorDatabase.run', (group) => {
     const started = new Promise<void>((resolve) => {
       entered = resolve
     })
-    const first = new OperatorDatabase(db).run(async () => {
+    const first = confirmedOperator(db).run(async () => {
       entered()
       await held
     })
     await started
     try {
-      await assert.rejects(() => new OperatorDatabase(db).run(async () => {}), /already using/)
+      await assert.rejects(() => confirmedOperator(db).run(async () => {}), /already using/)
     } finally {
       resume()
       await first
@@ -528,7 +735,7 @@ test.group('OperatorDatabase.run', (group) => {
     }
     await assert.rejects(
       () =>
-        new OperatorDatabase(db).run(async (handle) => {
+        confirmedOperator(db).run(async (handle) => {
           assert.isTrue(owner.release(handle))
         }),
       /refused the handle release/
@@ -549,7 +756,7 @@ test.group('OperatorDatabase.run', (group) => {
     const original = knex.destroyRawConnection.bind(knex)
     let handle!: ReturnType<typeof openDatabase>
     try {
-      await new OperatorDatabase(db).run(async (borrowed) => {
+      await confirmedOperator(db).run(async (borrowed) => {
         handle = borrowed as typeof handle
         knex.destroyRawConnection = async () => {
           throw destroy
@@ -584,7 +791,7 @@ test.group('OperatorDatabase.run', (group) => {
       if (this !== owner) throw sentinel
     }
     try {
-      await new OperatorDatabase(db).run(async (borrowed) => {
+      await confirmedOperator(db).run(async (borrowed) => {
         handle = borrowed as typeof handle
         return 'complete work'
       })
@@ -614,7 +821,7 @@ test.group('OperatorDatabase.run', (group) => {
       throw sentinel
     }
     try {
-      await new OperatorDatabase(db).run(async (borrowed) => {
+      await confirmedOperator(db).run(async (borrowed) => {
         handle = borrowed as typeof handle
         return 'complete work'
       })
@@ -647,7 +854,7 @@ test.group('OperatorDatabase.run', (group) => {
       originalClose.call(this)
     }
     try {
-      await new OperatorDatabase(db).run(async (borrowed) => {
+      await confirmedOperator(db).run(async (borrowed) => {
         handle = borrowed as typeof handle
         return 'complete work'
       })
@@ -663,7 +870,7 @@ test.group('OperatorDatabase.run', (group) => {
     assert.isFalse((handle as typeof handle & { open: boolean }).open)
   })
 
-  test('closes an independently managed connection after first acquisition fails', async ({
+  test('keeps independently managed connections available after first acquisition fails', async ({
     assert,
   }) => {
     const live = join(root, 'live.db')
@@ -679,13 +886,15 @@ test.group('OperatorDatabase.run', (group) => {
       throw sentinel
     }
     try {
-      await new OperatorDatabase(db).run(async () => assert.fail('Callback entered'))
+      await confirmedOperator(db).run(async () => assert.fail('Callback entered'))
       assert.fail('Expected first checkout failure')
     } catch (error) {
       assert.equal(error, sentinel)
-      assert.isFalse(connection.ready)
+      assert.isTrue(connection.ready)
+      assert.isTrue(db.manager.isConnected('replica'))
     } finally {
       knex.acquireConnection = original
+      await db.manager.closeAll()
     }
   })
 
@@ -702,7 +911,7 @@ test.group('OperatorDatabase.run', (group) => {
       throw cleanup
     }
     try {
-      await new OperatorDatabase(db).run(async () => {
+      await confirmedOperator(db).run(async () => {
         throw work
       })
       assert.fail('Expected both failures')
@@ -726,7 +935,7 @@ test.group('OperatorDatabase.run', (group) => {
     let handle!: ReturnType<typeof openDatabase>
     manager.closeAll = async () => {}
     try {
-      await new OperatorDatabase(db).run(async (borrowed) => {
+      await confirmedOperator(db).run(async (borrowed) => {
         handle = borrowed as typeof handle
         throw work
       })
@@ -752,10 +961,14 @@ test.group('OperatorDatabase.run', (group) => {
         done()
       },
     })
-    await assert.rejects(
-      () => new OperatorDatabase(db).run(async () => assert.fail('entered')),
-      /transaction/
-    )
+    try {
+      await assert.rejects(
+        () => confirmedOperator(db).run(async () => assert.fail('entered')),
+        /transaction/
+      )
+    } finally {
+      await db.manager.closeAll()
+    }
   })
 
   test('types run callback connection and infers generic return value', async ({
@@ -765,7 +978,7 @@ test.group('OperatorDatabase.run', (group) => {
     const live = join(root, 'live.db')
     makeLiveDatabase(live, { rows: 2 }).close()
 
-    const summary = await new OperatorDatabase(lucid(live)).run(async (connection) => {
+    const summary = await confirmedOperator(lucid(live)).run(async (connection) => {
       expectTypeOf(connection).toEqualTypeOf<NativeDatabase>()
       const row = connection.prepare('SELECT count(*) AS c FROM items').get() as { c: number }
       return { count: row.c, inTransaction: connection.inTransaction }
@@ -774,7 +987,7 @@ test.group('OperatorDatabase.run', (group) => {
     expectTypeOf(summary).toEqualTypeOf<{ count: number; inTransaction: boolean }>()
     assert.deepEqual(summary, { count: 2, inTransaction: false })
 
-    const voidRun = new OperatorDatabase(lucid(live)).run(async (connection) => {
+    const voidRun = confirmedOperator(lucid(live)).run(async (connection) => {
       expectTypeOf(connection).toEqualTypeOf<NativeDatabase>()
     })
     expectTypeOf(voidRun).toEqualTypeOf<Promise<void>>()

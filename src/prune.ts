@@ -10,12 +10,27 @@ import { acquireLock } from './lock.ts'
 import { READY } from './names.ts'
 import type { ArchiveAuthenticity, PruneProgress, PruneResult } from './types.ts'
 
+type PruneMutation = { phase: 'unchanged' } | { phase: 'needs_sync' }
+
 function attachProgress(error: unknown, progress: PruneProgress): Error {
   const failure =
-    error instanceof Error && Object.isExtensible(error)
+    error instanceof Error && Object.isExtensible(error) && !Object.hasOwn(error, 'pruneProgress')
       ? error
       : new RuntimeException(String(error), { cause: error })
   return Object.defineProperty(failure, 'pruneProgress', { value: progress })
+}
+
+/** A local permission refusal leaves a bundle for the operator to repair. Other I/O errors abort. */
+function removeBundleEntry(work: () => void, name: string, result: PruneResult): boolean {
+  try {
+    work()
+    return true
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null | undefined)?.code
+    if (code !== 'EACCES' && code !== 'EPERM') throw error
+    result.failed.push({ name, reason: String(error) })
+    return false
+  }
 }
 
 export function pruneKeepProblem(keep: number): string | undefined {
@@ -30,14 +45,15 @@ export function pruneKeepProblem(keep: number): string | undefined {
  * Unfinished bundles (no READY) are removed too: create holds the lock for its whole run, so an
  * unfinished bundle seen under the lock belongs to a create that crashed. Only directories
  * matching the bundle name pattern are touched. Unexpected verification errors abort before removal.
- * If finalization fails, the thrown error carries the observed `pruneProgress`.
+ * Unexpected removal errors abort further deletion. If removal or finalization fails, the
+ * thrown error carries the observed `pruneProgress` when deletion was attempted.
  *
  * @example
  * ```ts
  * const result = pruneBundles({ directory: 'storage/backups', keep: 7 })
  * ```
- * @throws AggregateError propagated from lock acquisition or release, or created if pruning
- * throws a non-Error value and releasing the lock also fails.
+ * @throws AggregateError propagated from lock acquisition or release, or created when multiple
+ * failures are observed and the original failure is an aggregate or cannot carry cleanup diagnostics.
  */
 export function pruneBundles(input: {
   directory: string
@@ -52,7 +68,8 @@ export function pruneBundles(input: {
   const result: PruneResult = { removed: [], abandoned: [], failed: [] }
   assertDirectory(directory, { requirePrivateRoot: true })
   const lock = acquireLock(directory, lockTimeoutMs)
-  let syncingArchive = false
+  const archive: { mutation: PruneMutation } = { mutation: { phase: 'unchanged' } }
+  let failure: { error: unknown } | undefined
   try {
     const verified: string[] = []
     const unfinished: string[] = []
@@ -74,47 +91,66 @@ export function pruneBundles(input: {
     }
     const remove = (name: string, into: string[]) => {
       const path = join(directory, name)
-      try {
-        // Unpublish first so a crash mid-removal leaves an unfinished bundle, never a broken READY one.
-        if (lstatSync(join(path, READY), { throwIfNoEntry: false })) {
-          unlinkSync(join(path, READY))
-          syncPath(path)
-        }
-        InternalHooks.step?.('prune:unpublished', name)
-        rmSync(path, { recursive: true, force: true })
-        into.push(name)
-      } catch (error) {
-        result.failed.push({ name, reason: String(error) })
+      const marker = join(path, READY)
+      // Unpublish first so a crash mid-removal leaves an unfinished bundle.
+      if (lstatSync(marker, { throwIfNoEntry: false })) {
+        if (!removeBundleEntry(() => unlinkSync(marker), name, result)) return
+        archive.mutation = { phase: 'needs_sync' }
+        syncPath(path)
       }
+      const removed = removeBundleEntry(
+        () => {
+          InternalHooks.step?.('prune:unpublished', name)
+          // Recursive removal can change directory contents before reporting failure.
+          archive.mutation = { phase: 'needs_sync' }
+          rmSync(path, { recursive: true, force: true })
+        },
+        name,
+        result
+      )
+      if (!removed) return
+      into.push(name)
     }
     for (const name of verified.slice(0, Math.max(0, verified.length - retainedBundleCount)))
       remove(name, result.removed)
     for (const name of unfinished) remove(name, result.abandoned)
-    if (result.removed.length + result.abandoned.length > 0) {
-      syncingArchive = true
-      syncPath(directory)
-    }
-  } catch (cause) {
-    const error = syncingArchive
-      ? attachProgress(cause, { ...result, archiveSyncFailed: true })
-      : cause
+  } catch (error) {
+    failure = { error }
+  }
+  let archiveSyncFailed = false
+  const cleanupErrors: unknown[] = []
+  if (archive.mutation.phase === 'needs_sync') {
     try {
-      lock.release()
-    } catch (cleanupError) {
-      if (error instanceof Error) {
-        Object.defineProperty(error, 'resourceCleanupErrors', { value: [cleanupError] })
-      } else {
-        const combined = new AggregateError([error, cleanupError], 'prune and cleanup failed')
-        Object.defineProperty(combined, 'resourceCleanupErrors', { value: [cleanupError] })
-        throw combined
-      }
+      syncPath(directory)
+    } catch (error) {
+      archiveSyncFailed = true
+      if (failure) cleanupErrors.push(error)
+      else failure = { error }
     }
-    throw error
   }
   try {
     lock.release()
   } catch (error) {
-    throw attachProgress(error, { ...result, archiveSyncFailed: false })
+    if (failure) cleanupErrors.push(error)
+    else throw attachProgress(error, { ...result, archiveSyncFailed })
   }
-  return result
+  if (!failure) return result
+
+  let { error } = failure
+  if (cleanupErrors.length) {
+    if (
+      !(error instanceof Error) ||
+      error instanceof AggregateError ||
+      !Object.isExtensible(error) ||
+      Object.hasOwn(error, 'resourceCleanupErrors')
+    ) {
+      error = new AggregateError([error, ...cleanupErrors], 'prune and cleanup failed', {
+        cause: error,
+      })
+    }
+    Object.defineProperty(error, 'resourceCleanupErrors', { value: cleanupErrors })
+  }
+  throw archive.mutation.phase === 'needs_sync'
+    ? attachProgress(error, { ...result, archiveSyncFailed })
+    : error
 }

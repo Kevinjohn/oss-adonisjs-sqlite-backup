@@ -1,6 +1,11 @@
 import { chmodSync, constants, copyFileSync, lstatSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { assertMatchesManifest, readManifest, requireSelectedBundle } from './bundles.ts'
+import {
+  assertMatchesManifest,
+  readManifest,
+  readSelectedPublication,
+  requireSelectedBundle,
+} from './bundles.ts'
 import { assertDirectory } from './directory.ts'
 import { E_BACKUP_INVALID, E_BACKUP_NOT_FOUND, E_BACKUP_UNSAFE } from './errors.ts'
 import { syncPath } from './fs.ts'
@@ -16,8 +21,10 @@ const existsIncludingDanglingSymlink = (path: string) =>
 
 /**
  * Stage a verified copy of a bundle at `target`. Never touches the live database and never swaps
- * it in: stopping the app and switching files is host policy. Lock-free, so it cannot starve
- * creates; a bundle pruned mid-copy fails the checksum and nothing is left behind.
+ * it in: stopping the app and switching files is host policy. A concurrent prune can remove
+ * the publication before it can be read or copied. A completed copy must pass verification.
+ * @throws AggregateError when staging and cleanup both fail and the staging failure is
+ * already an aggregate or cannot carry cleanup diagnostics.
  */
 export function prepareRestore(input: {
   directory: string
@@ -58,8 +65,11 @@ export function prepareRestore(input: {
   if (isWithin(directory, target)) {
     throw new E_BACKUP_UNSAFE(`restore target ${target} is in the backup folder`)
   }
-  const bundle = requireSelectedBundle(directory, input.name)
-  const manifest = readManifest(bundle, input.authenticity)
+  const publication = requireSelectedBundle(directory, input.name)
+  const { bundle } = publication
+  const manifest = readSelectedPublication(publication, () =>
+    readManifest(bundle, input.authenticity)
+  )
   const source = join(bundle.path, DATABASE)
   InternalHooks.step?.('restore:checked', target)
   try {
@@ -69,7 +79,7 @@ export function prepareRestore(input: {
     }
     copyFileSync(source, target, constants.COPYFILE_EXCL)
   } catch (cause) {
-    const code = (cause as NodeJS.ErrnoException).code
+    const code = (cause as NodeJS.ErrnoException | null | undefined)?.code
     /* c8 ignore next 5 -- race: the target appeared between the existence check and the copy */
     if (code === 'EEXIST') {
       throw new E_BACKUP_UNSAFE(`restore target ${target} already exists`, {
@@ -122,9 +132,16 @@ export function prepareRestore(input: {
       for (const path of new Set([target, resolvedTargetPath]))
         if (matchesCreatedRestoreFile(path)) rmSync(path, { force: true })
     } catch (cleanupError) {
-      // The verification failure is the finding; the failed removal rides along as in create.
-      if (error instanceof Error)
-        Object.defineProperty(error, 'cleanupError', { value: cleanupError })
+      const failure =
+        error instanceof Error &&
+        !(error instanceof AggregateError) &&
+        Object.isExtensible(error) &&
+        !Object.hasOwn(error, 'cleanupError')
+          ? error
+          : new AggregateError([error, cleanupError], 'restore and cleanup failed', {
+              cause: error,
+            })
+      throw Object.defineProperty(failure, 'cleanupError', { value: cleanupError })
     }
     throw error
   }
