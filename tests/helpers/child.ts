@@ -1,16 +1,21 @@
 /**
  * Second process for cross-process tests.
  *   lock <dir> [holdMs]           holds the backup directory lock until killed, or for holdMs
+ *   abandoned-lock <dir>         collects an abandoned lock, then acquires a replacement
  *   writer <db>                   inserts rows continuously until killed
  *   create <db> <dir>             runs one create, sends 'start' then the result as JSON
  *   crash-create <db> <dir> <at>  SIGKILLs itself at a create step ('mid-copy' or a HookStep)
  *   crash-prune <dir> <keep>      SIGKILLs itself after the first bundle is unpublished
  */
+import { strict as assert } from 'node:assert'
 import { statSync } from 'node:fs'
+import { join } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { Worker } from 'node:worker_threads'
 import { prepareDirectory } from '../../src/directory.ts'
 import { createBundle } from '../../src/bundles.ts'
 import { InternalHooks } from '../../src/internal_hooks.ts'
+import { E_BACKUP_LOCKED } from '../../src/errors.ts'
 import { acquireLock } from '../../src/lock.ts'
 import { openDatabase } from '../../src/native.ts'
 import { pruneBundles } from '../../src/prune.ts'
@@ -32,6 +37,31 @@ if (mode === 'lock') {
   process.send!('ready')
   setInterval(() => held, 1000)
   if (arg) setTimeout(() => process.exit(0), Number(arg))
+} else if (mode === 'abandoned-lock') {
+  const lockPath = join(path, '.backup.lock')
+  const deleteEntry = Map.prototype.delete
+  let removed = false
+  // Observe deletion in this isolated process before reacquisition can overwrite the entry.
+  Map.prototype.delete = function (key: unknown) {
+    const deleted = deleteEntry.call(this, key)
+    if (key === lockPath && deleted) removed = true
+    return deleted
+  }
+  try {
+    const abandoned = new WeakRef(acquireLock(path))
+    assert.throws(() => acquireLock(path), E_BACKUP_LOCKED)
+    await nextTurn()
+    assert.ok(globalThis.gc)
+    globalThis.gc()
+    assert.equal(abandoned.deref(), undefined)
+    await nextTurn()
+    assert.equal(removed, true, 'the abandoned registration was deleted')
+  } finally {
+    Map.prototype.delete = deleteEntry
+  }
+  acquireLock(path).release()
+  process.send!('ready')
+  process.disconnect()
 } else if (mode === 'writer') {
   const db = openDatabase(path, { timeout: 5000 })
   const insert = db.prepare('INSERT INTO items(body) VALUES (?)')
