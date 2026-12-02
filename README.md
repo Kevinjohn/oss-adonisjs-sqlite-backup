@@ -93,9 +93,9 @@ from `@kevinjohn/adonisjs-sqlite-backup`. For the standalone `archive.create()` 
 
 For maintenance scheduled in the web process, use `await backup.pruneCooperatively()` or
 `await archive.pruneCooperatively({ keep: 7 })` to let the event loop run between bundle checks.
-The archive lock stays held throughout the scan and removal. Each individual bundle check
-still runs synchronously. The configured service uses the same `keep` and `lockTimeoutMs`
-settings for both prune methods.
+Each individual bundle check and the removal pass still run synchronously. The archive lock
+stays held throughout the scan and removal. The configured service uses the same `keep` and
+`lockTimeoutMs` settings for both prune methods.
 
 ### Authenticating off-host backups
 

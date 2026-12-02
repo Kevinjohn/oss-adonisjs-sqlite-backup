@@ -131,7 +131,8 @@ export class BackupArchive {
 
   /**
    * Remove unfinished bundles and keep the newest verified bundles, yielding between verifications.
-   * Each bundle check runs synchronously. The archive lock is held through verification and removal.
+   * Call this method to opt into yielding. Each individual bundle check and the removal pass
+   * run synchronously. The archive lock is held through verification and removal.
    * Invalid READY bundles stay in place. Unexpected verification errors reject before removal.
    * The caller must choose an archive that does not contain a live database. The timeout covers
    * waiting for a holder in this process or another process, and defaults to no waiting.
