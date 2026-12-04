@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Signed manifests record their bundle name. With `authenticity` configured, `verify`, `prune`,
+  `pruneCooperatively` and `restore-prepare` reject a bundle whose manifest is not bound to its
+  folder name with `E_BACKUP_INVALID`. A signed bundle copied under a newer name is still the
+  default selection, but `verify` and `restore-prepare` now fail on it instead of using it (pass
+  `--bundle` to select the intended recovery point), and prune no longer counts it toward `keep`
+  or removes genuine bundles in its place. A signed manifest
+  written before this release, which has no name, is accepted only when its `createdAt` equals
+  its folder name's timestamp. A bundle whose name was moved ahead of a stepped-back clock fails;
+  recover it through an archive configuration without authenticity, using trusted records.
+
 - `OperatorDatabase.run()` no longer waits forever when its callback returns or throws with a Lucid
   transaction still open. Teardown rolls the transaction back by closing the handle and reports
   `RuntimeException` (`Operator callback left a transaction open; it was rolled back`) after any
