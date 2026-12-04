@@ -25,6 +25,8 @@ import type {
 } from '@kevinjohn/adonisjs-sqlite-backup/types'
 import {
   fakeSqliteBackup,
+  sqliteBackupFakes,
+  type SqliteBackupFakeManager,
   type SqliteBackupFake as TestingFake,
   type SqliteBackupOverrides as TestingOverrides,
 } from '@kevinjohn/adonisjs-sqlite-backup/testing'
@@ -75,4 +77,6 @@ export async function fakeTypes(app: ApplicationService) {
   const rootFake: RootFake = fake
   const testingFake: TestingFake = rootFake
   testingFake.restore()
+  const fakes: SqliteBackupFakeManager = await sqliteBackupFakes(app)
+  fakes.restore()
 }

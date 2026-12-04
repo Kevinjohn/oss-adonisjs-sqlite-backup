@@ -5,6 +5,10 @@
 - Export the `SqliteBackupFake` and `SqliteBackupOverrides` types from
   `@kevinjohn/adonisjs-sqlite-backup/types` and the package root as well as from `./testing`.
   They are now defined once in `src/types.ts`.
+- Add `sqliteBackupFakes(app)` to `@kevinjohn/adonisjs-sqlite-backup/testing`. Its `restore()`
+  removes the application's active test fake even when a test lost its scope, so a group teardown
+  can stop later tests from inheriting the overrides. A scope from before that call no longer
+  removes a newer fake.
 
 ## 0.10.0 - 2026-12-02
 

@@ -1,9 +1,9 @@
 import { RuntimeException } from '@adonisjs/core/exceptions'
 import type { ApplicationService } from '@adonisjs/core/types'
 import { SqliteBackupFakes } from '../backup_fakes.ts'
-import type { SqliteBackupFake, SqliteBackupOverrides } from '../types.ts'
+import type { SqliteBackupFake, SqliteBackupFakeManager, SqliteBackupOverrides } from '../types.ts'
 
-export type { SqliteBackupFake, SqliteBackupOverrides }
+export type { SqliteBackupFake, SqliteBackupFakeManager, SqliteBackupOverrides }
 
 /**
  * Override methods on the application's `sqlite.backup` service for the duration of a test.
@@ -25,10 +25,31 @@ export async function fakeSqliteBackup(
   app: ApplicationService,
   overrides: SqliteBackupOverrides
 ): Promise<SqliteBackupFake> {
+  const fakes = await resolveFakes(app)
+  return fakes.install(overrides)
+}
+
+/**
+ * Resolve the application's `sqlite.backup` test fakes, for example to remove a fake whose scope
+ * a failed test lost before it could call `restore()`.
+ *
+ * @example
+ * ```ts
+ * import { sqliteBackupFakes } from '@kevinjohn/adonisjs-sqlite-backup/testing'
+ *
+ * group.each.teardown(async () => {
+ *   const fakes = await sqliteBackupFakes(app)
+ *   fakes.restore()
+ * })
+ * ```
+ */
+export function sqliteBackupFakes(app: ApplicationService): Promise<SqliteBackupFakeManager> {
+  return resolveFakes(app)
+}
+
+async function resolveFakes(app: ApplicationService): Promise<SqliteBackupFakes> {
   if (!app.container.hasBinding(SqliteBackupFakes)) {
     throw new RuntimeException('Register the SQLite backup provider before installing a test fake')
   }
-
-  const fakes = await app.container.make(SqliteBackupFakes)
-  return fakes.install(overrides)
+  return app.container.make(SqliteBackupFakes)
 }
