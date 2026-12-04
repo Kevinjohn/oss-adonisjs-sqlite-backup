@@ -11,8 +11,8 @@ export type { SqliteBackupFake, SqliteBackupOverrides }
  *
  * @example
  * ```ts
- * import backup from '@kevinjohn/adonisjs-sqlite-backup/services/main'
  * import { fakeSqliteBackup } from '@kevinjohn/adonisjs-sqlite-backup/testing'
+ * import backup from '@kevinjohn/adonisjs-sqlite-backup/services/main'
  *
  * using fake = await fakeSqliteBackup(app, {
  *   list: () => [],
