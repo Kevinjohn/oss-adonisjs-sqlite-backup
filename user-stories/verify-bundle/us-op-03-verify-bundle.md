@@ -18,7 +18,7 @@ As a host operator, I want to verify a named or newest backup bundle so that I c
 
 - The service accepts an archive root override. The standalone method uses the archive instance’s directory. Both API methods return the bundle name and path.
 - `verifyBundle()` selects a real directory, requires READY, parses the format-1 manifest, authenticates its bytes if configured, and checks file size, SHA-256, full SQLite integrity/foreign-key checks, and optional migration metadata.
-- With [Archive authentication](../REFERENCE.md#archive-authentication) enabled, a missing or invalid `manifest.sig` fails with `E_BACKUP_INVALID`. An explicit root override retains the app’s configured key. Verify checks the selected bundle; it reports a failure when that bundle fails authentication.
+- With [Archive authentication](../REFERENCE.md#archive-authentication) enabled, a missing or invalid `manifest.sig` fails with `E_BACKUP_INVALID`. So does a signed manifest whose `name` differs from its folder, or a signed manifest without `name` whose `createdAt` is not its folder name's timestamp. An explicit root override retains the app’s configured key. Verify checks the selected bundle; it reports a failure when that bundle fails authentication.
 - A `--bundle` value that is not a valid bundle name, or that names something other than a real directory (for example a file or symlink), is refused with `E_BACKUP_UNSAFE` before any check runs. A missing bundle is `E_BACKUP_NOT_FOUND`; unreadable/mismatched content is `E_BACKUP_INVALID`. If validation fails and the previously seen READY marker has disappeared, verify reports `E_BACKUP_NOT_FOUND`. Default selection chooses the newest READY bundle by name before validation and never falls back to an older bundle on error. Use `--bundle` to verify the intended recovery point. A named selection may report `E_BACKUP_INVALID` for a missing READY marker when unpublication occurs before its readiness snapshot.
 - Verification is read-only and lock-free; a concurrent prune may cause the operation to fail. A successful check does not recheck READY after validation or guarantee continued publication.
 
@@ -57,7 +57,7 @@ flowchart TD
     D -->|Invalid name or not a directory| X["Throw E_BACKUP_UNSAFE"]
     D -->|No entry with that name| N["Throw E_BACKUP_NOT_FOUND"]
     D --> E1
-    E1 --> E["assertBundleContents calls readManifest; assertManifestSignature when configured"]
+    E1 --> E["assertBundleContents calls readManifest; assertManifestSignature and name binding when configured"]
     E --> G["assertMatchesManifest checks size, sha256, integrity and optional migrations"]
     E -->|Failure| H{"Was READY and now absent?"}
     G -->|Failure| H

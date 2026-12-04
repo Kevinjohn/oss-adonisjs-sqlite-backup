@@ -23,7 +23,7 @@ const FLAG_OPERATIONS = {
   bundle: ['verify', 'restore-prepare'],
   target: ['restore-prepare'],
   keep: ['prune'],
-  directory: ['list', 'verify', 'restore-prepare'],
+  directory: ['list', 'verify', 'restore-prepare', 'prune'],
 } as const satisfies Record<string, readonly (typeof OPERATIONS)[number][]>
 
 const formatFlagOperationNames = (items: readonly string[]) =>
@@ -49,7 +49,7 @@ export default class DbBackup extends BaseCommand {
   declare keep?: number
 
   @flags.string({
-    description: 'list / verify / restore-prepare: use this directory instead of config',
+    description: 'list / verify / restore-prepare / prune: use this directory instead of config',
   })
   declare directory?: string
 
@@ -100,7 +100,7 @@ export default class DbBackup extends BaseCommand {
           const keepProblem = pruneKeepProblem(this.keep)
           if (keepProblem) throw new E_BACKUP_UNSAFE(keepProblem)
         }
-        const result = await backup.prune({ keep: this.keep })
+        const result = await backup.prune({ keep: this.keep, directory: this.directory })
         logPruneFailures(this.logger, result.failed)
         this.logger.success(
           `Pruned ${result.removed.length} bundle(s), ${result.abandoned.length} unfinished`

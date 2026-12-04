@@ -62,7 +62,7 @@ node ace db:upgrade
 | `node ace db:backup list [--directory path]`                                          | Lists `READY` bundles in ascending bundle-name order                                                              |
 | `node ace db:backup verify [--bundle name] [--directory path]`                        | Re-checks `READY`, size, SHA-256 and SQLite integrity (default: newest)                                           |
 | `node ace db:backup restore-prepare --target path [--bundle name] [--directory path]` | Stages and verifies a copy at `--target` without touching the live file                                           |
-| `node ace db:backup prune [--keep n]`                                                 | Keeps the newest verified bundles according to config `keep` (default `7`) or `--keep` and clears unfinished runs |
+| `node ace db:backup prune [--keep n] [--directory path]`                              | Keeps the newest verified bundles according to config `keep` (default `7`) or `--keep` and clears unfinished runs |
 | `node ace db:upgrade [--no-schema-generate]`                                          | Runs pending Lucid migrations after the [pre-migration backup check](#upgrading-a-database)                       |
 
 Verify and restore preparation select the newest READY bundle by name before validating it.
@@ -130,8 +130,16 @@ the intended recovery point using trusted records.
 
 When authenticity is configured, `verify` and `restore-prepare` reject missing or invalid signatures
 with `E_BACKUP_INVALID`. Restore preparation checks the signature before copying to the target.
-Prune leaves bundles with missing or invalid signatures in place, reports them in `failed`, and
-excludes them from the keep count. An unexpected filesystem error while reading a signature can
+The signed manifest also records its bundle name, and each of these operations rejects a manifest
+that names a different folder. A signed bundle copied under a newer name still wins default
+selection by name, so `verify` and `restore-prepare` without `--bundle` fail on it with
+`E_BACKUP_INVALID` and do not fall back to an older bundle. Pass `--bundle` to select the
+intended recovery point. Prune does not count such a copy toward `keep`. A signed
+manifest from an earlier release has no name; it is accepted only when its `createdAt` equals its
+folder name's timestamp. Such a bundle created while the clock was behind the newest name fails.
+Recover it through an archive configuration without authenticity, using trusted records.
+Prune leaves bundles with missing or invalid signatures or unbound names in place, reports them
+in `failed`, and excludes them from the keep count. An unexpected filesystem error while reading a signature can
 stop prune before any removal. The list operation reads publication metadata without checking
 signatures. An older unsigned format-1 bundle remains readable without `authenticity`.
 When adding enforcement to an existing recovery workflow, create a fresh signed backup first.
@@ -153,7 +161,11 @@ Migrations start only after backup creation resolves successfully, including cre
 
 Prune scans the resolved archive root. A separate `pre-migration` directory stays outside that
 scan. Its bundles can become subject to retention if it resolves to the archive root through a
-symlink or if you later use a pre-migration destination as the archive root.
+symlink or if you later use a pre-migration destination as the archive root. Nothing removes
+pre-migration bundles automatically. To bound them, prune that directory explicitly, for example
+`node ace db:backup prune --keep 3 --directory storage/backups/pre-migration`, or
+`--directory <database>.backups` when no backup directory is configured. That run also clears
+unfinished bundles left by an interrupted upgrade.
 
 ## Restoring
 
@@ -169,7 +181,9 @@ stopped. See the [operator command guide](user-stories/operator-guards/us-op-07-
 ## Testing
 
 Override service methods with `using fake = await fakeSqliteBackup(app, { list: () => [] })` from
-`@kevinjohn/adonisjs-sqlite-backup/testing`.
+`@kevinjohn/adonisjs-sqlite-backup/testing`. Call `(await sqliteBackupFakes(app)).restore()` in an
+each-test teardown (`group.each.teardown`) so a test that fails before restoring its fake does not
+leave the overrides active for later tests.
 
 ## Limits
 

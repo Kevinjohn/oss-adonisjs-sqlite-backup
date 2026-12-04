@@ -28,6 +28,7 @@ import { prepareDirectory } from '../src/directory.ts'
 import { createBundle } from '../src/bundles.ts'
 import { defineConfig } from '../src/define_config.ts'
 import { SqliteBackup } from '../src/sqlite_backup.ts'
+import { preMigrationBackupDirectory } from '../src/upgrade.ts'
 import SqliteBackupProvider from '../providers/sqlite_backup_provider.ts'
 import { verifyBundle } from '../src/bundles.ts'
 import { openDatabase } from '../src/native.ts'
@@ -620,11 +621,75 @@ test('disabled provider boots; commands recover from an explicit directory and r
       command.assertSucceeded()
       command.assertLogMatches(new RegExp(result.name))
     }
-    for (const operation of ['create', 'prune']) {
-      const command = await ace.exec('db:backup', [operation, '--directory', directory])
-      command.assertFailed()
-      command.assertLogMatches(/only supported for list/)
-    }
+    const writer = await ace.exec('db:backup', ['create', '--directory', directory])
+    writer.assertFailed()
+    writer.assertLogMatches(
+      /--directory is only supported for list, verify, restore-prepare and prune/
+    )
+
+    // With backups disabled, db:upgrade writes beside the database; prune bounds that directory.
+    const fallback = preMigrationBackupDirectory(live)
+    prepareDirectory(fallback)
+    const older = await createBundle({ livePath: live, directory: fallback })
+    const newer = await createBundle({ livePath: live, directory: fallback })
+    const unfinished = 'bak-utc-20010101-000000-001'
+    mkdirSync(join(fallback, unfinished))
+    const prune = await ace.exec('db:backup', ['prune', '--keep', '1', '--directory', fallback])
+    prune.assertSucceeded()
+    prune.assertLogMatches(/Pruned 1 bundle\(s\), 1 unfinished/)
+    assert.isFalse(existsSync(older.path))
+    assert.isFalse(existsSync(join(fallback, unfinished)))
+    assert.isTrue(existsSync(newer.path))
+
+    const newest = await createBundle({ livePath: live, directory: fallback })
+    const cooperative = await service.pruneCooperatively({ keep: 1, directory: fallback })
+    assert.deepEqual(cooperative.removed, [newer.name])
+    assert.isTrue(existsSync(newest.path))
+  } finally {
+    await app.terminate()
+    cleanup()
+  }
+}).timeout(30_000)
+
+test('prune --directory bounds pre-migration bundles and leaves the configured root alone', async ({
+  assert,
+}) => {
+  const { root, cleanup } = createTemporaryRoot()
+  const { app, live } = await bootApp(root)
+  try {
+    openDatabase(live).close()
+    const backup = await app.container.make('sqlite.backup')
+    backup.prepareDirectory()
+    const configured = [await backup.create(), await backup.create()]
+    const preMigration = preMigrationBackupDirectory(live, backup.config.directory)
+    prepareDirectory(preMigration)
+    const older = await createBundle({ livePath: live, directory: preMigration })
+    const newer = await createBundle({ livePath: live, directory: preMigration })
+    const unfinished = 'bak-utc-20010101-000000-001'
+    mkdirSync(join(preMigration, unfinished))
+    const ace = await app.container.make('ace')
+    ace.ui.switchMode('raw')
+    const command = await ace.exec('db:backup', [
+      'prune',
+      '--keep',
+      '1',
+      '--directory',
+      preMigration,
+    ])
+    command.assertSucceeded()
+    command.assertLogMatches(/Pruned 1 bundle\(s\), 1 unfinished/)
+    assert.isFalse(existsSync(older.path))
+    assert.isFalse(existsSync(join(preMigration, unfinished)))
+    assert.isTrue(existsSync(newer.path))
+    for (const bundle of configured) assert.isTrue(existsSync(bundle.path))
+
+    // The override keeps the live-database refusal: the app root holds live.db. A private root
+    // leaves that refusal as the only guard.
+    chmodSync(root, 0o700)
+    const refused = await ace.exec('db:backup', ['prune', '--directory', root])
+    refused.assertFailed()
+    refused.assertLogMatches(/E_BACKUP_UNSAFE: backup directory .* contains the live database/)
+    assert.isTrue(existsSync(live))
   } finally {
     await app.terminate()
     cleanup()

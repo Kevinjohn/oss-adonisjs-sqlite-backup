@@ -16,7 +16,7 @@ All 11 existing stories retain their original paths. “New” means newly docum
 | [US-INT-02](integration/us-int-02-archive-lock.md)                      | Coordinate archive writers and handle lock release failures                                                                                                                                                                                                              | Host developer       | Public API | Existing  | [Lock](../tests/lock.spec.ts)                     |
 | [US-INT-03](integration/us-int-03-fake-backup-service.md)               | Override selected methods on the configured backup service                                                                                                                                                                                                               | Host developer       | Public API | Existing  |                                                   |
 
-Ace rejects an unknown `operation` argument and a flag used with the wrong operation. Only verify and restore preparation take a bundle name, only restore preparation takes a target, only prune takes a keep count, and only list, verify and restore preparation accept a directory override. [Ace dispatch](../commands/db_backup.ts)
+Ace rejects an unknown `operation` argument and a flag used with the wrong operation. Only verify and restore preparation take a bundle name, only restore preparation takes a target, only prune takes a keep count, and only create refuses a directory override. [Ace dispatch](../commands/db_backup.ts)
 
 The list, verify, restore preparation and prune stories cover the corresponding standalone archive methods alongside the Ace and configured service entries.
 
