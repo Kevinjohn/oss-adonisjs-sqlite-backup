@@ -1,8 +1,10 @@
+import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
 import { testWithHooks as test } from './helpers.ts'
 import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -200,6 +202,29 @@ test.group('host adoption contracts', (group) => {
       backup.prepareRestore({ directory, target: join(root, 'recovered.db') }).bundle,
       made.name
     )
+  })
+
+  test('archive refuses an empty directory without touching the cwd; "." still names the cwd', ({
+    assert,
+  }) => {
+    const cwd = join(root, 'app')
+    const bundleNamed = 'bak-utc-20260101-000000-000'
+    mkdirSync(join(cwd, bundleNamed), { recursive: true })
+    chmodSync(cwd, 0o755)
+    const before = process.cwd()
+    try {
+      process.chdir(cwd)
+      assert.throws(
+        () => new BackupArchive('').prepareDirectory(),
+        InvalidArgumentsException,
+        'backup archive directory must not be empty'
+      )
+      assert.equal(new BackupArchive('.').directory, '.')
+    } finally {
+      process.chdir(before)
+    }
+    assert.equal(statSync(cwd).mode & 0o777, 0o755)
+    assert.deepEqual(readdirSync(cwd), [bundleNamed])
   })
 
   test('checkSource opens without making a backup and refuses a missing or corrupt source', async ({

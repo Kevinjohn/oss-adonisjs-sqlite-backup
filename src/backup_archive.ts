@@ -1,3 +1,4 @@
+import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
 import { resolveArchiveAuthenticity } from './authenticity.ts'
 import { createBundle, listBundles, verifyBundle } from './bundles.ts'
 import { prepareDirectory } from './directory.ts'
@@ -23,6 +24,8 @@ export class BackupArchive {
 
   /**
    * Set the archive directory and optionally require Ed25519 signatures.
+   * An empty `directory` is refused, because it is the disabled `backup.directory` setting;
+   * pass `'.'` to use the current directory.
    *
    * @example
    * ```ts
@@ -36,6 +39,9 @@ export class BackupArchive {
     readonly directory: string,
     { authenticity }: { authenticity?: ArchiveAuthenticity } = {}
   ) {
+    if (directory === '') {
+      throw new InvalidArgumentsException('backup archive directory must not be empty')
+    }
     const capability = resolveArchiveAuthenticity(authenticity)
     this.#authenticity = capability.mode === 'unsigned' ? undefined : capability
   }

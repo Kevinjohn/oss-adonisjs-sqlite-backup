@@ -56,6 +56,10 @@
   removal, instead of `could not prune` for both. The `--keep` help, `keep` TSDoc and config stub
   now say verified bundles. `PruneResult.failed` is unchanged.
 
+- `new BackupArchive('')` now throws `InvalidArgumentsException` instead of using the current
+  directory, so a disabled `backup.directory` can no longer make `prepareDirectory()` restrict the
+  application root to 0700. Pass `'.'` to use the current directory.
+
 ## 0.10.0 - 2026-12-02
 
 - Add opt-in `pruneCooperatively()` to the configured `SqliteBackup` service and standalone
