@@ -1,8 +1,9 @@
 import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
 import { testWithHooks as test } from './helpers.ts'
-import { generateKeyPairSync, verify } from 'node:crypto'
+import { generateKeyPairSync, sign, verify } from 'node:crypto'
 import {
   chmodSync,
+  cpSync,
   existsSync,
   readFileSync,
   readdirSync,
@@ -14,11 +15,26 @@ import {
 import { join } from 'node:path'
 import { BackupArchive, defineConfig, errors, type BackupConfigInput } from '../index.ts'
 import { InternalHooks } from '../src/internal_hooks.ts'
+import { requireFormattedBundleName } from '../src/names.ts'
 import { openDatabase } from '../src/native.ts'
 import { countItems, createTemporaryRoot, makeLiveDatabase } from './helpers.ts'
 
 const { privateKey: signingKey, publicKey: verificationKey } = generateKeyPairSync('ed25519')
 const otherKey = generateKeyPairSync('ed25519').publicKey
+const T = Date.UTC(2026, 0, 1)
+
+/** Rewrite a bundle's manifest without `name`, signed, as a release before name binding wrote it. */
+function writeLegacyManifest(path: string) {
+  const manifest = join(path, 'manifest.json')
+  const signature = join(path, 'manifest.sig')
+  const contents = JSON.parse(readFileSync(manifest, 'utf8'))
+  delete contents.name
+  const bytes = Buffer.from(JSON.stringify(contents, null, 2))
+  chmodSync(manifest, 0o600)
+  writeFileSync(manifest, bytes)
+  chmodSync(signature, 0o600)
+  writeFileSync(signature, sign(null, bytes, signingKey))
+}
 
 test.group('archive authenticity', (group) => {
   let root: string
@@ -193,5 +209,120 @@ test.group('archive authenticity', (group) => {
     assert.match(result.failed[0]?.reason ?? '', /signature is missing/)
     assert.equal(verifier.verify(previous.name).name, previous.name)
     assert.isTrue(existsSync(newerUnsigned.path))
+  })
+
+  /**
+   * Three genuine signed bundles, then the oldest copied under a newer valid name, as someone
+   * with write access to shared storage could do.
+   */
+  async function replayOldestBundle(archiveDirectory: string, legacy: boolean) {
+    const archive = new BackupArchive(archiveDirectory, {
+      authenticity: { signingKey, verificationKey },
+    })
+    archive.prepareDirectory()
+    const genuine: string[] = []
+    for (const offset of [0, 1000, 2000]) {
+      const bundle = await archive.create({ livePath, now: () => T + offset })
+      if (legacy) writeLegacyManifest(bundle.path)
+      genuine.push(bundle.name)
+    }
+    const copy = requireFormattedBundleName(T + 3000)
+    cpSync(join(archiveDirectory, genuine[0]!), join(archiveDirectory, copy), { recursive: true })
+    return {
+      genuine,
+      copy,
+      verifier: new BackupArchive(archiveDirectory, { authenticity: { verificationKey } }),
+    }
+  }
+
+  test('a signed bundle copied under a newer name cannot displace genuine recovery points', async ({
+    assert,
+  }) => {
+    for (const driver of ['pruneCooperatively', 'prune'] as const) {
+      const archiveDirectory = join(root, driver)
+      const {
+        genuine,
+        copy,
+        verifier: copyVerifier,
+      } = await replayOldestBundle(archiveDirectory, false)
+      const newest = join(archiveDirectory, genuine[2]!, 'manifest.json')
+      assert.equal(JSON.parse(readFileSync(newest, 'utf8')).name, genuine[2])
+      const refusal = new RegExp(`bundle ${copy} manifest names ${genuine[0]}`)
+      assert.throws(() => copyVerifier.verify(copy), errors.E_BACKUP_INVALID, refusal)
+      assert.throws(() => copyVerifier.verify(), errors.E_BACKUP_INVALID, refusal)
+      const target = join(root, `${driver}.db`)
+      assert.throws(
+        () => copyVerifier.prepareRestore({ livePath, target }),
+        errors.E_BACKUP_INVALID,
+        refusal
+      )
+      assert.isFalse(existsSync(target))
+      const unsignedArchive = new BackupArchive(archiveDirectory)
+      assert.deepEqual(
+        unsignedArchive.list().map((bundle) => bundle.name),
+        [...genuine, copy]
+      )
+      assert.equal(unsignedArchive.verify(copy).name, copy)
+
+      const result = await copyVerifier[driver]({ keep: 2 })
+      assert.deepEqual(result.removed, [genuine[0]])
+      assert.deepEqual(
+        result.failed.map((failure) => failure.name),
+        [copy]
+      )
+      assert.match(result.failed[0]?.reason ?? '', refusal)
+      assert.deepEqual(
+        copyVerifier.list().map((bundle) => bundle.name),
+        [genuine[1], genuine[2], copy]
+      )
+    }
+  })
+
+  test('a legacy signed manifest without a name is bound by its creation time', async ({
+    assert,
+  }) => {
+    for (const driver of ['pruneCooperatively', 'prune'] as const) {
+      const archiveDirectory = join(root, driver)
+      const {
+        genuine,
+        copy,
+        verifier: copyVerifier,
+      } = await replayOldestBundle(archiveDirectory, true)
+      assert.notProperty(
+        JSON.parse(readFileSync(join(archiveDirectory, genuine[1]!, 'manifest.json'), 'utf8')),
+        'name'
+      )
+      assert.equal(copyVerifier.verify(genuine[1]).name, genuine[1])
+      const refusal = new RegExp(`bundle ${copy} manifest is not bound to its name`)
+      assert.throws(() => copyVerifier.verify(), errors.E_BACKUP_INVALID, refusal)
+
+      const result = await copyVerifier[driver]({ keep: 2 })
+      assert.deepEqual(result.removed, [genuine[0]])
+      assert.deepEqual(
+        result.failed.map((failure) => failure.name),
+        [copy]
+      )
+      assert.match(result.failed[0]?.reason ?? '', refusal)
+      assert.deepEqual(
+        copyVerifier.list().map((bundle) => bundle.name),
+        [genuine[1], genuine[2], copy]
+      )
+    }
+  })
+
+  test('a signed name binds a bundle named after a stepped-back clock; a legacy one does not', async ({
+    assert,
+  }) => {
+    await signer.create({ livePath, now: () => T })
+    const adjusted = await signer.create({ livePath, now: () => T - 3_600_000 })
+    assert.equal(adjusted.name, requireFormattedBundleName(T + 1))
+    assert.equal(adjusted.manifest.name, adjusted.name)
+    assert.equal(verifier.verify().name, adjusted.name)
+    writeLegacyManifest(adjusted.path)
+    assert.throws(
+      () => verifier.verify(),
+      errors.E_BACKUP_INVALID,
+      new RegExp(`bundle ${adjusted.name} manifest is not bound to its name`)
+    )
   })
 })

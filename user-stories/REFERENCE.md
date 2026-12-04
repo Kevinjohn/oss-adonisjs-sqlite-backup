@@ -58,8 +58,13 @@ trusted records. A root override on verify or restore preparation retains the ap
 configured key.
 
 Verify and restore preparation refuse missing, non-regular, unreadable or invalid signatures
-with `E_BACKUP_INVALID`. Retention records missing or invalid signatures in `failed` and excludes
-those publications from `keep`. An underlying unexpected filesystem error while reading a
+with `E_BACKUP_INVALID`. Create writes the bundle name into the signed manifest. Under
+authenticity, verify, restore preparation and retention refuse a manifest whose `name` differs
+from its folder with `E_BACKUP_INVALID`, so a signed bundle copied under another name is not
+selected, restored or counted. A signed manifest without `name`, written by an earlier release,
+is accepted only when its `createdAt` equals the timestamp of its folder name. Retention records
+missing or invalid signatures and unbound names in `failed` and excludes those publications from
+`keep`. An underlying unexpected filesystem error while reading a
 signature can still abort the scan before removal. With authenticity omitted, verify, restore
 preparation and retention use their existing format-1 content checks without reading the signature.
 Listing reads publication metadata without authenticating it in either mode.

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Signed manifests record their bundle name. With `authenticity` configured, `verify`, `prune`,
+  `pruneCooperatively` and `restore-prepare` reject a bundle whose manifest is not bound to its
+  folder name with `E_BACKUP_INVALID`, so a signed bundle copied under a newer name can no longer
+  count as the newest recovery point or push genuine bundles out of `keep`. A signed manifest
+  written before this release, which has no name, is accepted only when its `createdAt` equals
+  its folder name's timestamp. A bundle whose name was moved ahead of a stepped-back clock fails;
+  recover it through an archive configuration without authenticity, using trusted records.
+
 ## 0.10.0 - 2026-12-02
 
 - Add opt-in `pruneCooperatively()` to the configured `SqliteBackup` service and standalone
