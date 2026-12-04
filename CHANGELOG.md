@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `OperatorDatabase.run()` now throws `errors.E_BACKUP_OPERATOR_CLEANUP`, naming the primary
+  connection and `write`, instead of `RuntimeException` when the primary handle stays open after
+  its pool cleanup completes. Host commands that match the documented code now see this failure.
+
 ## 0.10.0 - 2026-12-02
 
 - Add opt-in `pruneCooperatively()` to the configured `SqliteBackup` service and standalone

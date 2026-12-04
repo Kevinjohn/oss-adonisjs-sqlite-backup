@@ -129,7 +129,8 @@ export class OperatorDatabase {
    * })
    * ```
    * @throws InvalidArgumentsException when databasePath(true) has not completed.
-   * @throws E_BACKUP_OPERATOR_CLEANUP when a managed pool fails to complete teardown silently.
+   * @throws E_BACKUP_OPERATOR_CLEANUP when a managed pool fails to complete teardown silently, or
+   * the primary handle remains open after its pool cleanup completes.
    * @throws AggregateError when operator work and cleanup both fail, or when multiple cleanup steps fail.
    */
   async run<T>(run: (connection: NativeDatabase) => Promise<T>): Promise<T> {
@@ -380,7 +381,7 @@ async function closeManagedConnections(
   }
   if (handle.open) {
     if (!primaryCleanupObserved)
-      errors.push(new RuntimeException('Operator database handle remained open after pool cleanup'))
+      errors.push(new E_BACKUP_OPERATOR_CLEANUP(db.primaryConnectionName, ['write']))
     closeCheckout(handle, errors)
   }
 }

@@ -773,6 +773,31 @@ test.group('OperatorDatabase.run', (group) => {
     assert.isFalse((handle as typeof handle & { open: boolean }).open)
   })
 
+  test('reports a primary handle left open after observed pool cleanup', async ({ assert }) => {
+    const live = join(root, 'live.db')
+    openDatabase(live).close()
+    const db = lucid(live)
+    const knex = db.connection().getWriteClient().client as unknown as {
+      destroyRawConnection(handle: unknown): Promise<void>
+    }
+    const original = knex.destroyRawConnection.bind(knex)
+    let handle!: ReturnType<typeof openDatabase>
+    try {
+      await assert.rejects(
+        () =>
+          confirmedOperator(db).run(async (borrowed) => {
+            handle = borrowed as typeof handle
+            knex.destroyRawConnection = async () => {}
+          }),
+        errors.E_BACKUP_OPERATOR_CLEANUP,
+        'Operator connection sqlite pool cleanup incomplete: write'
+      )
+    } finally {
+      knex.destroyRawConnection = original
+    }
+    assert.isFalse((handle as typeof handle & { open: boolean }).open)
+  })
+
   test('reports loan pool shutdown failure after still closing the owned handle', async ({
     assert,
   }) => {
@@ -944,7 +969,7 @@ test.group('OperatorDatabase.run', (group) => {
       assert.instanceOf(error, AggregateError)
       const failures = (error as AggregateError).errors
       assert.equal(failures[0], work)
-      assert.match((failures[1] as Error).message, /pool cleanup incomplete|handle remained open/)
+      assert.match((failures[1] as Error).message, /pool cleanup incomplete/)
       assert.isFalse((handle as typeof handle & { open: boolean }).open)
     } finally {
       manager.closeAll = original
