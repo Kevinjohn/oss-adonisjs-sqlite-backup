@@ -3,10 +3,11 @@ import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 import { MigrationRunner } from '@adonisjs/lucid/migration'
 import { createBundle } from '../src/bundles.ts'
+import { defineConfig } from '../src/define_config.ts'
 import { prepareDirectory } from '../src/directory.ts'
 import { resolveFilesystemPath } from '../src/paths.ts'
 import { assertSafeLayout, normalizeConfiguredSqliteFilename } from '../src/source.ts'
-import type { BackupConfig } from '../src/types.ts'
+import type { BackupConfigInput } from '../src/types.ts'
 import { preMigrationBackupDirectory } from '../src/upgrade.ts'
 
 /**
@@ -40,17 +41,20 @@ export default class DbUpgrade extends BaseCommand {
     if (connectionConfig?.client !== 'better-sqlite3') {
       throw new InvalidArgumentsException('db:upgrade requires the configured SQLite connection')
     }
-    const dbPath = normalizeConfiguredSqliteFilename(
-      (connectionConfig.connection as { filename: string }).filename,
-      connectionConfig.client
-    )
+    const filename = (connectionConfig.connection as { filename?: unknown } | undefined)?.filename
+    const dbPath =
+      typeof filename === 'string'
+        ? normalizeConfiguredSqliteFilename(filename, connectionConfig.client)
+        : ''
     const existing = await db.from('sqlite_master').where({ type: 'table' }).select('name').first()
     // An empty or in-memory database has nothing to roll back to.
     if (dbPath !== ':memory:' && existing) {
       if (!dbPath || /^file:/i.test(dbPath)) {
         throw new InvalidArgumentsException('db:upgrade requires a file-backed SQLite connection')
       }
-      const config = this.app.config.get<BackupConfig | undefined>('backup', undefined)
+      // Validated as the service does, so a config written without `defineConfig` is refused too.
+      const configured = this.app.config.get<BackupConfigInput | undefined>('backup', undefined)
+      const config = configured === undefined ? undefined : defineConfig(configured)
       const directory = preMigrationBackupDirectory(dbPath, config?.directory)
       assertSafeLayout(resolveFilesystemPath(dbPath), resolveFilesystemPath(directory))
       const migrationsTable = connectionConfig.migrations?.tableName

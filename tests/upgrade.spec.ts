@@ -559,6 +559,64 @@ test.group('db:upgrade', (group) => {
     assert.notInclude(tables(booted.live), 'heroes')
   })
 
+  test('refuses a connection without a filename before backing up or migrating', async ({
+    assert,
+  }) => {
+    openDatabase(join(root, 'live.db')).exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+    writeMigration(
+      root,
+      '001_heroes',
+      "this.schema.createTable('heroes', (t) => t.increments('id'))"
+    )
+    const backups = join(root, 'backups')
+    const booted = await bootApp(root, { backups })
+    app = booted.app
+    const db = await booted.app.container.make('lucid.db')
+    const original = db.getRawConnection.bind(db)
+    db.getRawConnection = ((name: string) => {
+      const connection = original(name)
+      return connection
+        ? { ...connection, config: { ...connection.config, connection: {} } }
+        : connection
+    }) as typeof db.getRawConnection
+    try {
+      const command = await booted.upgrade()
+      assert.equal(command.exitCode, 1)
+      assert.include(
+        booted.logs(),
+        'Upgrade failed: Error: db:upgrade requires a file-backed SQLite connection'
+      )
+    } finally {
+      db.getRawConnection = original
+    }
+    assert.isFalse(existsSync(backups))
+    assert.notInclude(tables(booted.live), 'heroes')
+  })
+
+  test('validates a backup config written without defineConfig before backing up', async ({
+    assert,
+  }) => {
+    openDatabase(join(root, 'live.db')).exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+    writeMigration(
+      root,
+      '001_heroes',
+      "this.schema.createTable('heroes', (t) => t.increments('id'))"
+    )
+    const backups = join(root, 'backups')
+    const booted = await bootApp(root)
+    app = booted.app
+    booted.app.config.set('backup', { directory: backups, keep: 0 })
+    const command = await booted.upgrade()
+    assert.equal(command.exitCode, 1)
+    assert.include(
+      booted.logs(),
+      'Upgrade failed: Error: backup keep must be an integer >= 1 (got 0)'
+    )
+    assert.isFalse(existsSync(backups))
+    assert.isFalse(existsSync(`${booted.live}.backups`))
+    assert.notInclude(tables(booted.live), 'heroes')
+  })
+
   test('fails when a migration fails even with schema generation on', async ({ assert }) => {
     writeMigration(root, '001_broken', "await this.db.rawQuery('SELECT * FROM no_such_table')")
     const booted = await bootApp(root)

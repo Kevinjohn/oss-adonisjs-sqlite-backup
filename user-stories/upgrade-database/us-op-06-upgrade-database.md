@@ -17,7 +17,7 @@ As a host operator, I want the `db:upgrade` Ace command to create a verified pre
 | `--no-schema-generate` | Boolean flag | Optional; `--schema-generate` defaults to true. When off, skip the separate schema-generation step |
 
 - The command refuses with `Upgrade failed: …` and exit code 1 when the primary connection is not `better-sqlite3`.
-- A database with no row of type `table` in `sqlite_master`, or an in-memory database, is migrated without a pre-migration backup bundle. Views or SQLite header metadata alone do not meet the table condition. If the filename is not `:memory:` and a table exists, an empty filename or `file:` URI is refused before backup or migrations.
+- A database with no row of type `table` in `sqlite_master`, or an in-memory database, is migrated without a pre-migration backup bundle. Views or SQLite header metadata alone do not meet the table condition. If the filename is not `:memory:` and a table exists, a missing, non-string or empty filename or a `file:` URI is refused before backup or migrations. On that branch the backup config is validated as `defineConfig` does, so a config written without `defineConfig` (for example `keep: 0`) is refused with `Upgrade failed: …` before any directory is created or migration runs.
 - When the migrations table already exists and Lucid's migration list has no `pending` entry, the command logs `No pending migrations; pre-upgrade backup skipped`, writes no bundle and continues to the migration step, which reports `Already up to date`. The list is read only when the table exists, because Lucid creates a missing migrations table while listing; a database with tables and no migrations table is backed up first. Each upgrade with pending migrations therefore keeps one bundle, and nothing removes those bundles automatically.
 - Otherwise it writes a verified bundle to `pre-migration` under the configured backup `directory`, or to `<database>.backups` beside the database when no directory is configured, and reports `Pre-upgrade backup written <path>`. A distinct `pre-migration` child is outside the configured root’s immediate retention scan; a symlink resolving it to the root or later configuring the fallback as the root subjects those bundles to retention.
 - The bundle uses the primary connection's migrations table (`migrations.tableName`, default `adonis_schema`) and the backup config's `lockTimeoutMs` and `requireWal`, as `db:backup create` does. It also uses the same [Archive authentication](../REFERENCE.md#archive-authentication) policy on the branch that writes a bundle, even when the directory is the fallback. If authentication is enabled and only the verification key is configured, bundle creation fails and migrations do not run. A non-WAL source is reported as a warning, or refused with `requireWal: true`.
@@ -59,7 +59,7 @@ flowchart TD
     E -->|No| H["MigrationRunner up on the primary connection"]
     E -->|Yes| F1{"Filename is nonempty and not a URI?"}
     F1 -->|No| X
-    F1 -->|Yes| F["preMigrationBackupDirectory; assertSafeLayout"]
+    F1 -->|Yes| F["defineConfig on a present backup config; preMigrationBackupDirectory; assertSafeLayout"]
     F -->|Failure| X
     F --> P{"Migrations table exists?"}
     P -->|Yes| P1{"MigrationRunner.getList has a pending entry?"}
