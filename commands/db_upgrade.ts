@@ -1,6 +1,7 @@
 import { BaseCommand, flags } from '@adonisjs/core/ace'
 import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
+import type { Database } from '@adonisjs/lucid/database'
 import { MigrationRunner } from '@adonisjs/lucid/migration'
 import { createBundle } from '../src/bundles.ts'
 import { defineConfig } from '../src/define_config.ts'
@@ -52,40 +53,7 @@ export default class DbUpgrade extends BaseCommand {
     const existing = await db.from('sqlite_master').where({ type: 'table' }).select('name').first()
     // An empty or in-memory database has nothing to roll back to.
     if (dbPath !== ':memory:' && existing) {
-      if (!dbPath || /^file:/i.test(dbPath)) {
-        throw new InvalidArgumentsException('db:upgrade requires a file-backed SQLite connection')
-      }
-      // Validated as the service does, so a config written without `defineConfig` is refused too.
-      const configured = this.app.config.get<BackupConfigInput | undefined>('backup', undefined)
-      const config = configured === undefined ? undefined : defineConfig(configured)
-      const directory = preMigrationBackupDirectory(dbPath, config?.directory)
-      assertSafeLayout(resolveFilesystemPath(dbPath), resolveFilesystemPath(directory))
-      const migrationsTable = connectionConfig.migrations?.tableName
-      // Lucid's `getList()` creates a missing migrations table, so it is asked only when the table
-      // already exists; otherwise the copy is taken first, without that table.
-      const journaled = await db
-        .connection(db.primaryConnectionName)
-        .schema.hasTable(migrationsTable ?? 'adonis_schema')
-      const listed = journaled
-        ? await new MigrationRunner(db, this.app, { direction: 'up' }).getList()
-        : undefined
-      const pending = !listed || listed.some((migration) => migration.status === 'pending')
-      if (pending) {
-        prepareDirectory(directory)
-        // Use the journal table for the connection being migrated and the application's backup policy.
-        const bundle = await createBundle({
-          livePath: dbPath,
-          directory,
-          migrationsTable,
-          lockTimeoutMs: config?.lockTimeoutMs,
-          requireWal: config?.requireWal,
-          authenticity: config?.authenticity,
-        })
-        for (const warning of bundle.warnings) this.logger.warning(warning)
-        this.logger.success(`Pre-upgrade backup written ${bundle.path}`)
-      } else {
-        this.logger.log('No pending migrations; pre-upgrade backup skipped')
-      }
+      await this.#backUpBeforeMigrating(db, dbPath, connectionConfig.migrations?.tableName)
     }
     // Lucid's migration runner, not `migration:run`: a nested command renders its own failure
     // with the stack, and only that command's `completed()` could stop it.
@@ -110,6 +78,47 @@ export default class DbUpgrade extends BaseCommand {
         this.#childReportedFailure = true
       }
     }
+  }
+
+  /**
+   * Writes the pre-migration bundle, unless the migrations table exists and Lucid lists nothing
+   * pending. The source, the backup config and the layout are checked either way.
+   *
+   * @throws AggregateError propagated by pre-migration bundle creation.
+   */
+  async #backUpBeforeMigrating(db: Database, dbPath: string, migrationsTable: string | undefined) {
+    if (!dbPath || /^file:/i.test(dbPath)) {
+      throw new InvalidArgumentsException('db:upgrade requires a file-backed SQLite connection')
+    }
+    // Validated as the service does, so a config written without `defineConfig` is refused too.
+    const configured = this.app.config.get<BackupConfigInput | undefined>('backup', undefined)
+    const config = configured === undefined ? undefined : defineConfig(configured)
+    const directory = preMigrationBackupDirectory(dbPath, config?.directory)
+    assertSafeLayout(resolveFilesystemPath(dbPath), resolveFilesystemPath(directory))
+    // Lucid's `getList()` creates a missing migrations table, so it is asked only when the table
+    // already exists; otherwise the copy is taken first, without that table.
+    const journaled = await db
+      .connection(db.primaryConnectionName)
+      .schema.hasTable(migrationsTable ?? 'adonis_schema')
+    const listed = journaled
+      ? await new MigrationRunner(db, this.app, { direction: 'up' }).getList()
+      : undefined
+    if (listed && !listed.some((migration) => migration.status === 'pending')) {
+      this.logger.log('No pending migrations; pre-upgrade backup skipped')
+      return
+    }
+    prepareDirectory(directory)
+    // Use the journal table for the connection being migrated and the application's backup policy.
+    const bundle = await createBundle({
+      livePath: dbPath,
+      directory,
+      migrationsTable,
+      lockTimeoutMs: config?.lockTimeoutMs,
+      requireWal: config?.requireWal,
+      authenticity: config?.authenticity,
+    })
+    for (const warning of bundle.warnings) this.logger.warning(warning)
+    this.logger.success(`Pre-upgrade backup written ${bundle.path}`)
   }
 
   /**
