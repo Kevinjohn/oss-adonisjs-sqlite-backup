@@ -44,6 +44,15 @@ export interface DirectoryLock {
  * Trusted Ed25519 keys supplied by the host. A public key alone enables verification and
  * refuses bundle creation.
  *
+ * Retention trusts this one `verificationKey`. After authenticity is enabled or the key is
+ * rotated, unsigned bundles and bundles signed with the previous key fail verification: prune
+ * leaves them in place, reports them in `failed` on every run and never counts them toward
+ * `keep`, and Ace `db:backup prune` exits 1 until they are moved to a separate private archive.
+ * `new BackupArchive(dir, { authenticity: { verificationKey: previousKey } })` verifies,
+ * restores and prunes the bundles signed with that previous key; open the archive without
+ * `authenticity` for trusted unsigned copies. A verification failure never makes a bundle
+ * eligible for deletion.
+ *
  * @example
  * ```ts
  * import { createPublicKey } from 'node:crypto'
@@ -78,7 +87,10 @@ export interface BackupConfigInput {
   lockTimeoutMs?: number
   /** Refuse non-WAL sources instead of warning. Default false. */
   requireWal?: boolean
-  /** Sign new manifests and require authentication when checking bundles. */
+  /**
+   * Sign new manifests and require authentication when checking bundles. Retention trusts one
+   * key: see `ArchiveAuthenticity` for bundles that are unsigned or signed with a previous key.
+   */
   authenticity?: ArchiveAuthenticity
 }
 

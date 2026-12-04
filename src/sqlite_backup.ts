@@ -205,6 +205,10 @@ export class SqliteBackup {
    * event loop makes prune fail at once with `E_BACKUP_LOCKED`. `pruneCooperatively` waits for
    * either holder without blocking the event loop.
    *
+   * With `authenticity`, unsigned bundles and bundles signed with a previous key stay in `failed`
+   * on every run and make Ace `db:backup prune` exit 1. Move them to a separate private archive,
+   * as described on `ArchiveAuthenticity`; prune never deletes a bundle that fails verification.
+   *
    * @example
    * ```ts
    * const result = backup.prune({ keep: 7 })
