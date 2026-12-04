@@ -1,4 +1,4 @@
-import { BackupFailureRegistry } from './failure_details.ts'
+import { BackupFailureDetailsStore } from './failure_details.ts'
 import type { BackupFailureDetails } from './types.ts'
 
 /**
@@ -30,6 +30,6 @@ export class BackupErrorDetails {
    * ```
    */
   static get(error: unknown): BackupFailureDetails | undefined {
-    return BackupFailureRegistry.get(error)
+    return BackupFailureDetailsStore.get(error)
   }
 }
