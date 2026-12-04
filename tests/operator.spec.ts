@@ -1,9 +1,10 @@
-import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
+import { InvalidArgumentsException, RuntimeException } from '@adonisjs/core/exceptions'
 import { test } from '@japa/runner'
 import { errors, OperatorDatabase, type NativeDatabase } from '../index.ts'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Database } from '@adonisjs/lucid/database'
+import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { EventEmitter } from 'node:events'
 import { performance } from 'node:perf_hooks'
 import { createBundle, verifyBundle } from '../src/bundles.ts'
@@ -356,6 +357,106 @@ test.group('OperatorDatabase.run', (group) => {
     reopened.close()
   })
 
+  // Without the teardown release run() never settles: the short timeout fails the test, and the
+  // cleanup rolls back the abandoned transaction so the hung teardown finishes and the run exits.
+  test('rolls back a transaction left open by a throwing callback and reports it after the work error', async ({
+    assert,
+    cleanup,
+  }) => {
+    const live = join(root, 'live.db')
+    const seed = openDatabase(live)
+    seed.exec('CREATE TABLE heroes (name TEXT)')
+    seed.close()
+    const db = lucid(live)
+    const work = new Error('bad row')
+    let handle!: ReturnType<typeof openDatabase>
+    let trx: TransactionClientContract | undefined
+    let settled = false
+    cleanup(async () => {
+      if (!settled) await trx?.rollback()
+    })
+    try {
+      await confirmedOperator(db).run(async (borrowed) => {
+        handle = borrowed as typeof handle
+        trx = await db.transaction()
+        await trx.table('heroes').insert({ name: 'abandoned' })
+        throw work
+      })
+      assert.fail('Expected the work failure and the open transaction')
+    } catch (error) {
+      assert.instanceOf(error, AggregateError)
+      const failures = (error as AggregateError).errors
+      assert.lengthOf(failures, 2)
+      assert.equal(failures[0], work)
+      assert.instanceOf(failures[1], RuntimeException)
+      assert.equal(
+        (failures[1] as Error).message,
+        'Operator callback left a transaction open; it was rolled back'
+      )
+    } finally {
+      settled = true
+    }
+    assert.isFalse((handle as typeof handle & { open: boolean }).open)
+    const reopened = openDatabase(live)
+    assert.deepEqual(reopened.prepare('SELECT name FROM heroes').all(), [])
+    reopened.close()
+    assert.equal(await confirmedOperator(lucid(live)).run(async () => 'reused'), 'reused')
+  }).timeout(2000)
+
+  test('rolls back a transaction left open by a returning callback and reports it alone', async ({
+    assert,
+    cleanup,
+  }) => {
+    const live = join(root, 'live.db')
+    const seed = openDatabase(live)
+    seed.exec('CREATE TABLE heroes (name TEXT)')
+    seed.close()
+    const db = lucid(live)
+    let trx: TransactionClientContract | undefined
+    let settled = false
+    cleanup(async () => {
+      if (!settled) await trx?.rollback()
+    })
+    try {
+      await assert.rejects(
+        () =>
+          confirmedOperator(db).run(async () => {
+            trx = await db.transaction()
+            await trx.table('heroes').insert({ name: 'abandoned' })
+            return 'returned'
+          }),
+        RuntimeException,
+        'Operator callback left a transaction open; it was rolled back'
+      )
+    } finally {
+      settled = true
+    }
+    const reopened = openDatabase(live)
+    assert.deepEqual(reopened.prepare('SELECT name FROM heroes').all(), [])
+    reopened.close()
+  }).timeout(2000)
+
+  test('rolls back and reports a transaction begun on the native handle and left open', async ({
+    assert,
+  }) => {
+    const live = join(root, 'live.db')
+    const seed = openDatabase(live)
+    seed.exec('CREATE TABLE heroes (name TEXT)')
+    seed.close()
+    await assert.rejects(
+      () =>
+        confirmedOperator(lucid(live)).run(async (connection) => {
+          connection.exec("BEGIN; INSERT INTO heroes VALUES ('abandoned')")
+          return 'returned'
+        }),
+      RuntimeException,
+      'Operator callback left a transaction open; it was rolled back'
+    )
+    const reopened = openDatabase(live)
+    assert.deepEqual(reopened.prepare('SELECT name FROM heroes').all(), [])
+    reopened.close()
+  })
+
   test('surfaces real Lucid disconnect errors and closes the native handle', async ({ assert }) => {
     const live = join(root, 'live.db')
     openDatabase(live).close()
@@ -379,6 +480,59 @@ test.group('OperatorDatabase.run', (group) => {
       knex.destroy = original
       await original()
     }
+  })
+
+  test('waits for a lent handle still in use outside a transaction and keeps its write', async ({
+    assert,
+  }) => {
+    const live = join(root, 'live.db')
+    const seed = openDatabase(live)
+    seed.exec('CREATE TABLE heroes (name TEXT)')
+    seed.close()
+    const db = lucid(live)
+    const knex = db.connection().getWriteClient().client as unknown as {
+      pool: { release(handle: unknown): boolean }
+      acquireConnection(): Promise<ReturnType<typeof openDatabase>>
+    }
+    let released!: Promise<boolean>
+    const result = await confirmedOperator(db).run(async () => {
+      const loan = knex.pool
+      const lent = await knex.acquireConnection()
+      lent.prepare("INSERT INTO heroes VALUES ('committed')").run()
+      released = new Promise((resolve) => {
+        setTimeout(() => resolve(loan.release(lent)), 20)
+      })
+      return 'ok'
+    })
+    assert.isTrue(await released)
+    assert.equal(result, 'ok')
+    const reopened = openDatabase(live)
+    assert.deepEqual(reopened.prepare('SELECT name FROM heroes').all(), [{ name: 'committed' }])
+    reopened.close()
+  }).timeout(2000)
+
+  test('restores an inherited Knex destroy and keeps the work error', async ({ assert }) => {
+    const live = join(root, 'live.db')
+    openDatabase(live).close()
+    const db = lucid(live)
+    const knex = db.connection().getWriteClient() as unknown as { destroy(): Promise<void> }
+    const own = Object.getOwnPropertyDescriptor(knex, 'destroy')!
+    Reflect.deleteProperty(knex, 'destroy')
+    Object.setPrototypeOf(knex, Object.create(Object.getPrototypeOf(knex), { destroy: own }))
+    const work = new Error('work failed')
+    let handle!: ReturnType<typeof openDatabase>
+    try {
+      await confirmedOperator(db).run(async (borrowed) => {
+        handle = borrowed as typeof handle
+        throw work
+      })
+      assert.fail('Expected the work failure')
+    } catch (error) {
+      assert.equal(error, work)
+    }
+    assert.isFalse(Object.hasOwn(knex, 'destroy'))
+    assert.equal(knex.destroy, own.value)
+    assert.isFalse((handle as typeof handle & { open: boolean }).open)
   })
 
   test('does not replace a handle rejected by the configured validator', async ({ assert }) => {

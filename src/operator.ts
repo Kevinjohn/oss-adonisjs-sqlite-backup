@@ -10,6 +10,7 @@ type Pool = {
   constructor: new (options: Record<string, unknown>) => Pool
   acquireTimeoutMillis: number
   release(handle: Handle): boolean
+  numUsed(): number
   destroy(): Promise<unknown>
   on(event: string, listener: (...args: unknown[]) => void): void
   removeListener(event: string, listener: (...args: unknown[]) => void): void
@@ -113,7 +114,8 @@ export class OperatorDatabase {
   /**
    * Run on the primary connection's pinned native handle. Once the SQLite lock is acquired,
    * teardown attempts to close all managed Lucid connections. The callback must finish its
-   * transactions and leave the handle open. Call `databasePath(confirmServerStopped)` first.
+   * transactions and leave the handle open; a transaction it leaves open is rolled back and
+   * reported. Call `databasePath(confirmServerStopped)` first.
    * Concurrent calls on the same Database are refused before cleanup ownership is taken.
    * Only SQLITE_BUSY during exclusive-lock acquisition receives stopped-server advice; other
    * failures retain their meaning. An isolated work or cleanup failure is thrown unchanged. When
@@ -130,6 +132,7 @@ export class OperatorDatabase {
    * ```
    * @throws InvalidArgumentsException when databasePath(true) has not completed.
    * @throws E_BACKUP_OPERATOR_CLEANUP when a managed pool fails to complete teardown silently.
+   * @throws RuntimeException when the callback leaves a transaction open; teardown rolls it back.
    * @throws AggregateError when operator work and cleanup both fail, or when multiple cleanup steps fail.
    */
   async run<T>(run: (connection: NativeDatabase) => Promise<T>): Promise<T> {
@@ -236,8 +239,9 @@ function observeClientDestroy(
   client: ManagedClient,
   recordRejection: (error: unknown) => void
 ): () => void {
-  // Knex installs its public methods as configurable own properties on the callable instance.
-  const descriptor = Object.getOwnPropertyDescriptor(client, 'destroy')!
+  // Knex 3 installs its public methods as configurable own properties on the callable instance;
+  // restore an inherited method by removing the wrapper instead.
+  const descriptor = Object.getOwnPropertyDescriptor(client, 'destroy')
   const destroy = client.destroy
   Object.defineProperty(client, 'destroy', {
     configurable: true,
@@ -250,7 +254,10 @@ function observeClientDestroy(
       }
     },
   })
-  return () => Object.defineProperty(client, 'destroy', descriptor)
+  return () => {
+    if (descriptor) Object.defineProperty(client, 'destroy', descriptor)
+    else Reflect.deleteProperty(client, 'destroy')
+  }
 }
 
 /** Keep cleanup observation active until every close started by Lucid has settled. */
@@ -413,6 +420,14 @@ async function runOperatorDatabase<T>(
 
   if (lease.phase === 'pool_swapped') {
     try {
+      // Closing the handle below rolls an open transaction back. A Knex transaction also keeps
+      // its connection until commit or rollback, so the loan pool would wait for it forever.
+      if (lease.handle.inTransaction) {
+        errors.push(
+          new RuntimeException('Operator callback left a transaction open; it was rolled back')
+        )
+        if (lease.loan.numUsed() > 0) lease.loan.release(lease.handle)
+      }
       await lease.loan.destroy()
     } catch (error) {
       errors.push(error)
