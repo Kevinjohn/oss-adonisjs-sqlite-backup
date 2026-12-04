@@ -45,7 +45,7 @@ export default class DbBackup extends BaseCommand {
   @flags.string({ description: 'restore-prepare: path to stage the copy at (must not exist)' })
   declare target?: string
 
-  @flags.number({ description: 'prune: READY bundles to keep (default: config keep)' })
+  @flags.number({ description: 'prune: verified bundles to keep (default: config keep)' })
   declare keep?: number
 
   @flags.string({

@@ -13,6 +13,10 @@
   `Upgrade failed: <primary failure>` followed by the recorded cleanup lines that `db:backup`
   prints (`backup temp cleanup failed: …`, `backup native cleanup failed: …`), instead of
   `Upgrade failed: AggregateError: …`. `error` and the exit code are unchanged.
+- `db:backup prune` warns `kept invalid bundle <name>: <reason>` for a bundle that failed
+  verification and was left in place, and `could not remove <name>: <reason>` for a failed
+  removal, instead of `could not prune` for both. The `--keep` help, `keep` TSDoc and config stub
+  now say verified bundles. `PruneResult.failed` is unchanged.
 
 ## 0.10.0 - 2026-12-02
 

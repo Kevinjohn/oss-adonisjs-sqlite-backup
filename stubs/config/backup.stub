@@ -17,7 +17,7 @@ const backupConfig = defineConfig({
   directory: app.makePath('storage/backups'),
 
   /**
-   * READY bundles kept by "db:backup prune". "--keep" overrides it.
+   * Verified bundles kept by "db:backup prune". "--keep" overrides it.
    */
   keep: 7,
 

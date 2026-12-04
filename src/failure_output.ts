@@ -27,13 +27,19 @@ export function describeFailure(error: unknown): string {
   return `Error: ${message}`
 }
 
-/** Log each bundle prune left in place, with its reason. */
+/**
+ * Log each bundle prune left in place, with its reason: a bundle that failed verification was kept
+ * for inspection and never a removal candidate; any other entry is a removal that failed.
+ */
 export function logPruneFailures(
   logger: FailureLogger,
   failures: readonly Readonly<PruneResult['failed'][number]>[]
 ): void {
   for (const failure of failures) {
-    logger.warning(`could not prune ${failure.name}: ${failure.reason}`)
+    const label = failure.reason.startsWith('verification failed:')
+      ? 'kept invalid bundle'
+      : 'could not remove'
+    logger.warning(`${label} ${failure.name}: ${failure.reason}`)
   }
 }
 

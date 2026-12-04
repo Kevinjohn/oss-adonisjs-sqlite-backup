@@ -182,7 +182,8 @@ Override service methods with `using fake = await fakeSqliteBackup(app, { list: 
   `READY` bundle under the archive lock. Use Ace or a separate worker when even one synchronous
   bundle check would cause unacceptable request latency.
 - **Retention counts verified bundles.** Pruning records recognized content and signature failures and leaves those bundles in place for
-  inspection. Ace exits nonzero when it reports a bundle failure. An unrecognized operational error,
+  inspection. Ace warns `kept invalid bundle <name>: <reason>` for those bundles and
+  `could not remove <name>: <reason>` for a failed removal, and exits nonzero when it reports either. An unrecognized operational error,
   such as a disk read failure during verification, aborts the scan before removal begins.
 
 ## Errors
