@@ -132,7 +132,7 @@ export class OperatorDatabase {
    * ```
    * @throws InvalidArgumentsException when databasePath(true) has not completed.
    * @throws E_BACKUP_OPERATOR_CLEANUP when a managed pool fails to complete teardown silently.
-   * @throws RuntimeException when the callback leaves a Lucid transaction open; teardown rolls it back.
+   * @throws RuntimeException when the callback leaves a transaction open; teardown rolls it back.
    * @throws AggregateError when operator work and cleanup both fail, or when multiple cleanup steps fail.
    */
   async run<T>(run: (connection: NativeDatabase) => Promise<T>): Promise<T> {
@@ -420,13 +420,13 @@ async function runOperatorDatabase<T>(
 
   if (lease.phase === 'pool_swapped') {
     try {
-      // A Knex transaction keeps its connection until commit or rollback, so the loan pool would
-      // wait for it forever. Free it here; closing the handle below rolls the transaction back.
-      if (lease.loan.numUsed() > 0 && lease.handle.inTransaction) {
+      // Closing the handle below rolls an open transaction back. A Knex transaction also keeps
+      // its connection until commit or rollback, so the loan pool would wait for it forever.
+      if (lease.handle.inTransaction) {
         errors.push(
           new RuntimeException('Operator callback left a transaction open; it was rolled back')
         )
-        lease.loan.release(lease.handle)
+        if (lease.loan.numUsed() > 0) lease.loan.release(lease.handle)
       }
       await lease.loan.destroy()
     } catch (error) {

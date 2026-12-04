@@ -5,7 +5,8 @@
 - `OperatorDatabase.run()` no longer waits forever when its callback returns or throws with a Lucid
   transaction still open. Teardown rolls the transaction back by closing the handle and reports
   `RuntimeException` (`Operator callback left a transaction open; it was rolled back`) after any
-  callback error.
+  callback error. A transaction begun on the native handle and left open is reported the same way
+  instead of being rolled back silently.
 
 ## 0.10.0 - 2026-12-02
 

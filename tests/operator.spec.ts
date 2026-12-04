@@ -436,6 +436,27 @@ test.group('OperatorDatabase.run', (group) => {
     reopened.close()
   }).timeout(2000)
 
+  test('rolls back and reports a transaction begun on the native handle and left open', async ({
+    assert,
+  }) => {
+    const live = join(root, 'live.db')
+    const seed = openDatabase(live)
+    seed.exec('CREATE TABLE heroes (name TEXT)')
+    seed.close()
+    await assert.rejects(
+      () =>
+        confirmedOperator(lucid(live)).run(async (connection) => {
+          connection.exec("BEGIN; INSERT INTO heroes VALUES ('abandoned')")
+          return 'returned'
+        }),
+      RuntimeException,
+      'Operator callback left a transaction open; it was rolled back'
+    )
+    const reopened = openDatabase(live)
+    assert.deepEqual(reopened.prepare('SELECT name FROM heroes').all(), [])
+    reopened.close()
+  })
+
   test('surfaces real Lucid disconnect errors and closes the native handle', async ({ assert }) => {
     const live = join(root, 'live.db')
     openDatabase(live).close()
