@@ -1,4 +1,7 @@
 import { test } from '@japa/runner'
+import { ListLoader } from '@adonisjs/core/ace'
+import DbBackup from '../commands/db_backup.ts'
+import DbUpgrade from '../commands/db_upgrade.ts'
 import { InternalHooks } from '../src/internal_hooks.ts'
 import { BACKUP_ERROR_CODES, errors } from '../index.ts'
 import { prepareDirectory } from '../src/directory.ts'
@@ -16,6 +19,9 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase } from '../src/native.ts'
+
+/** The package's Ace commands, for an app's rcFile `commands` list in specs. */
+export const commandsLoader = new ListLoader([DbBackup, DbUpgrade])
 
 /** A fresh temporary directory removed by the returned cleanup. */
 export function createTemporaryRoot(): { root: string; cleanup: () => void } {

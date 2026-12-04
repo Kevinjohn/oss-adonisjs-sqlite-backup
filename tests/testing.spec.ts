@@ -25,7 +25,7 @@ import type {
   SqliteBackupFake as RootSqliteBackupFake,
   SqliteBackupOverrides as RootSqliteBackupOverrides,
 } from '../index.ts'
-import { createTemporaryRoot } from './helpers.ts'
+import { commandsLoader, createTemporaryRoot } from './helpers.ts'
 
 async function bootApp(root: string, options: { registerProvider?: boolean } = {}) {
   const { registerProvider = true } = options
@@ -54,7 +54,7 @@ async function bootApp(root: string, options: { registerProvider?: boolean } = {
           () => import('@adonisjs/lucid/database_provider'),
           ...(registerProvider ? [() => import('../providers/sqlite_backup_provider.js')] : []),
         ],
-        commands: [() => import('../commands/main.js')],
+        commands: [async () => commandsLoader],
       },
     })
     .create(pathToFileURL(`${root}/`))

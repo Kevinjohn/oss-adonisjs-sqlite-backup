@@ -30,11 +30,10 @@ import {
   type SqliteBackupFake as TestingFake,
   type SqliteBackupOverrides as TestingOverrides,
 } from '@kevinjohn/adonisjs-sqlite-backup/testing'
-import { getCommand, getMetaData } from '@kevinjohn/adonisjs-sqlite-backup/commands'
 import BackupProvider from '@kevinjohn/adonisjs-sqlite-backup/sqlite_backup_provider'
 import backup from '@kevinjohn/adonisjs-sqlite-backup/services/main'
 
-void [configure, defineConfig, SqliteBackup, getCommand, getMetaData, BackupProvider]
+void [configure, defineConfig, SqliteBackup, BackupProvider]
 export function publicTypes(
   config: BackupConfigInput,
   database: NativeDatabase,

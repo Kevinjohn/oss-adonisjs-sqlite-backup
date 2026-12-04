@@ -60,6 +60,11 @@
   directory, so a disabled `backup.directory` can no longer make `prepareDirectory()` restrict the
   application root to 0700. Pass `'.'` to use the current directory.
 
+- The `./commands` type declarations are now the ones the Ace command indexer generates, matching
+  the shipped loader. `getCommand` is typed `Promise<Command | null>` instead of
+  `Promise<typeof DbBackup | typeof DbUpgrade | null>`; narrow the result yourself if you relied
+  on the command class type. Runtime behaviour is unchanged.
+
 ## 0.10.0 - 2026-12-02
 
 - Add opt-in `pruneCooperatively()` to the configured `SqliteBackup` service and standalone

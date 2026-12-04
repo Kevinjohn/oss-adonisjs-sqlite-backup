@@ -1,5 +1,12 @@
 {
   "extends": "@adonisjs/tsconfig/tsconfig.package.json",
   "compilerOptions": { "rootDir": "./", "outDir": "./build" },
-  "exclude": ["node_modules", "build", "tmp/**", "examples/**", "stubs/**"]
+  "exclude": [
+    "node_modules",
+    "build",
+    "tmp/**",
+    "examples/**",
+    "stubs/**",
+    "bin/packed_consumer_commands.ts"
+  ]
 }

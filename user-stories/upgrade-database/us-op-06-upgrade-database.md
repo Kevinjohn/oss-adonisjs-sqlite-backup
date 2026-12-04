@@ -7,7 +7,7 @@ As a host operator, I want the `db:upgrade` Ace command to create a verified pre
 **Entry:** `node ace db:upgrade [--no-schema-generate]`; run as an operator task, not in a web request.
 **Documentation:** [Upgrading a database](../../README.md#upgrading-a-database).
 **Release note:** Since v0.3.0, the pre-migration backup bundle uses the primary connection's migrations table and the backup configuration's `lockTimeoutMs` and `requireWal`, and reports non-WAL warnings.
-**Source:** [DbUpgrade.run](../../commands/db_upgrade.ts), [preMigrationBackupDirectory](../../src/upgrade.ts), [createBundle](../../src/bundles.ts), [command loader](../../commands/main.ts).
+**Source:** [DbUpgrade.run](../../commands/db_upgrade.ts), [preMigrationBackupDirectory](../../src/upgrade.ts), [createBundle](../../src/bundles.ts).
 **Coverage:** [Upgrade tests](../../tests/upgrade.spec.ts).
 
 ## Acceptance criteria
