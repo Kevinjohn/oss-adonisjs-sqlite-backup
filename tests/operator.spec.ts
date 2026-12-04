@@ -1,9 +1,10 @@
-import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
+import { InvalidArgumentsException, RuntimeException } from '@adonisjs/core/exceptions'
 import { test } from '@japa/runner'
 import { errors, OperatorDatabase, type NativeDatabase } from '../index.ts'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Database } from '@adonisjs/lucid/database'
+import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { EventEmitter } from 'node:events'
 import { performance } from 'node:perf_hooks'
 import { createBundle, verifyBundle } from '../src/bundles.ts'
@@ -355,6 +356,85 @@ test.group('OperatorDatabase.run', (group) => {
     assert.deepEqual(reopened.prepare('SELECT name FROM heroes').all(), [{ name: 'kept' }])
     reopened.close()
   })
+
+  // Without the teardown release run() never settles: the short timeout fails the test, and the
+  // cleanup rolls back the abandoned transaction so the hung teardown finishes and the run exits.
+  test('rolls back a transaction left open by a throwing callback and reports it after the work error', async ({
+    assert,
+    cleanup,
+  }) => {
+    const live = join(root, 'live.db')
+    const seed = openDatabase(live)
+    seed.exec('CREATE TABLE heroes (name TEXT)')
+    seed.close()
+    const db = lucid(live)
+    const work = new Error('bad row')
+    let handle!: ReturnType<typeof openDatabase>
+    let trx: TransactionClientContract | undefined
+    let settled = false
+    cleanup(async () => {
+      if (!settled) await trx?.rollback()
+    })
+    try {
+      await confirmedOperator(db).run(async (borrowed) => {
+        handle = borrowed as typeof handle
+        trx = await db.transaction()
+        await trx.table('heroes').insert({ name: 'abandoned' })
+        throw work
+      })
+      assert.fail('Expected the work failure and the open transaction')
+    } catch (error) {
+      assert.instanceOf(error, AggregateError)
+      const failures = (error as AggregateError).errors
+      assert.lengthOf(failures, 2)
+      assert.equal(failures[0], work)
+      assert.instanceOf(failures[1], RuntimeException)
+      assert.equal(
+        (failures[1] as Error).message,
+        'Operator callback left a transaction open; it was rolled back'
+      )
+    } finally {
+      settled = true
+    }
+    assert.isFalse((handle as typeof handle & { open: boolean }).open)
+    const reopened = openDatabase(live)
+    assert.deepEqual(reopened.prepare('SELECT name FROM heroes').all(), [])
+    reopened.close()
+    assert.equal(await confirmedOperator(lucid(live)).run(async () => 'reused'), 'reused')
+  }).timeout(2000)
+
+  test('rolls back a transaction left open by a returning callback and reports it alone', async ({
+    assert,
+    cleanup,
+  }) => {
+    const live = join(root, 'live.db')
+    const seed = openDatabase(live)
+    seed.exec('CREATE TABLE heroes (name TEXT)')
+    seed.close()
+    const db = lucid(live)
+    let trx: TransactionClientContract | undefined
+    let settled = false
+    cleanup(async () => {
+      if (!settled) await trx?.rollback()
+    })
+    try {
+      await assert.rejects(
+        () =>
+          confirmedOperator(db).run(async () => {
+            trx = await db.transaction()
+            await trx.table('heroes').insert({ name: 'abandoned' })
+            return 'returned'
+          }),
+        RuntimeException,
+        'Operator callback left a transaction open; it was rolled back'
+      )
+    } finally {
+      settled = true
+    }
+    const reopened = openDatabase(live)
+    assert.deepEqual(reopened.prepare('SELECT name FROM heroes').all(), [])
+    reopened.close()
+  }).timeout(2000)
 
   test('surfaces real Lucid disconnect errors and closes the native handle', async ({ assert }) => {
     const live = join(root, 'live.db')
