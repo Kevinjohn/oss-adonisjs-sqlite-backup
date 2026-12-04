@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `db:backup prune` accepts `--directory`, and `SqliteBackup.prune()` / `pruneCooperatively()`
+  accept `{ directory }`, so an operator can bound the `db:upgrade` pre-migration bundles
+  (`pre-migration` or `<database>.backups`), including while configured backups are disabled. The
+  private-root check, bundle-name filter and live-database refusal still apply. `db:backup create`
+  still refuses `--directory`.
+
 ## 0.10.0 - 2026-12-02
 
 - Add opt-in `pruneCooperatively()` to the configured `SqliteBackup` service and standalone

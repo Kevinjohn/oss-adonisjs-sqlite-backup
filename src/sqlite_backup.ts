@@ -199,6 +199,9 @@ export class SqliteBackup {
    * Remove unfinished bundles and keep the newest verified bundles.
    * Invalid READY bundles stay in place and are reported in `failed`. Unexpected verification
    * errors stop pruning before any bundles are removed.
+   * `directory` prunes that archive instead of the configured root, for example the
+   * `db:upgrade` pre-migration directory; it works while backups are disabled. A directory that
+   * contains the live database is refused.
    *
    * @example
    * ```ts
@@ -206,8 +209,8 @@ export class SqliteBackup {
    * ```
    * @throws AggregateError propagated from bundle pruning.
    */
-  prune(options: { keep?: number } = {}) {
-    return pruneBundles(this.#pruneInput(options.keep))
+  prune(options: { keep?: number; directory?: string } = {}) {
+    return pruneBundles(this.#pruneInput(options))
   }
 
   /**
@@ -216,6 +219,7 @@ export class SqliteBackup {
    * run synchronously. The archive lock is held through verification and removal.
    * Invalid READY bundles stay in place. Unexpected verification errors reject before removal.
    * The configured timeout covers waiting for a holder in this process or another process.
+   * `directory` selects another archive as for `prune()`.
    *
    * @example
    * ```ts
@@ -223,16 +227,16 @@ export class SqliteBackup {
    * ```
    * @throws AggregateError propagated from bundle pruning.
    */
-  async pruneCooperatively(options: { keep?: number } = {}) {
-    return pruneBundlesCooperatively(this.#pruneInput(options.keep))
+  async pruneCooperatively(options: { keep?: number; directory?: string } = {}) {
+    return pruneBundlesCooperatively(this.#pruneInput(options))
   }
 
-  #pruneInput(keep: number | undefined) {
-    const directory = resolveFilesystemPath(this.#requireBackupDirectory())
+  #pruneInput(options: { keep?: number; directory?: string }) {
+    const directory = resolveFilesystemPath(this.#requireBackupDirectory(options.directory))
     this.#rejectLiveDatabaseInside(directory)
     return {
       directory,
-      keep: keep ?? this.config.keep,
+      keep: options.keep ?? this.config.keep,
       lockTimeoutMs: this.config.lockTimeoutMs,
       authenticity: this.config.authenticity,
     }
