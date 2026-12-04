@@ -28,6 +28,9 @@ const backupConfig = defineConfig({
 
   /**
    * Milliseconds to wait for another backup or prune to finish before failing.
+   * Create, "db:upgrade" and pruneCooperatively() wait without blocking the event loop.
+   * "db:backup prune" and prune() block the thread while another process holds the lock,
+   * and fail at once when an operation on the same event loop holds it.
    */
   lockTimeoutMs: 0,
 })

@@ -200,6 +200,11 @@ export class SqliteBackup {
    * Invalid READY bundles stay in place and are reported in `failed`. Unexpected verification
    * errors stop pruning before any bundles are removed.
    *
+   * The configured `lockTimeoutMs` is SQLite's busy timeout here: a holder outside this event
+   * loop, such as another process, blocks this thread for up to that long, and a holder on this
+   * event loop makes prune fail at once with `E_BACKUP_LOCKED`. `pruneCooperatively` waits for
+   * either holder without blocking the event loop.
+   *
    * @example
    * ```ts
    * const result = backup.prune({ keep: 7 })

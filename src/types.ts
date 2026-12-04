@@ -68,7 +68,13 @@ export interface BackupConfigInput {
   directory?: string
   /** READY bundles kept by `prune` (the `--keep` flag overrides it). Default 7. */
   keep?: number
-  /** Directory-lock wait before `E_BACKUP_LOCKED`: integer milliseconds 0–2,147,483,647. Default 0. */
+  /**
+   * Directory-lock wait before `E_BACKUP_LOCKED`: integer milliseconds 0–2,147,483,647. Default 0.
+   * Create, `db:upgrade` and `pruneCooperatively` poll for any holder without blocking the event
+   * loop. Synchronous `prune` and Ace `db:backup prune` block the thread while a holder outside
+   * this event loop, such as another process, keeps the lock, and fail at once with
+   * `E_BACKUP_LOCKED` when an operation on this event loop holds it.
+   */
   lockTimeoutMs?: number
   /** Refuse non-WAL sources instead of warning. Default false. */
   requireWal?: boolean
