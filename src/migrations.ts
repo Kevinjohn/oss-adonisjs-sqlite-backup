@@ -27,10 +27,10 @@ export function assertMigrations(
 ): void {
   const database = openDatabase(path, { fileMustExist: true, readonly: true })
   try {
+    const table = `main."${expected.table.replaceAll('"', '""')}"`
     const mismatch = () =>
       new E_BACKUP_INVALID(`migration journal ${expected.table} does not match manifest`)
     if (!hasMigrationTable(database, expected.table)) throw mismatch()
-    const table = `main."${expected.table.replaceAll('"', '""')}"`
     const { count } = database.prepare(`SELECT count(*) AS count FROM ${table}`).get() as {
       count: number
     }
