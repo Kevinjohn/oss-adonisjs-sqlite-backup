@@ -114,6 +114,8 @@ export class OperatorDatabase {
    * Run on the primary connection's pinned native handle. Once the SQLite lock is acquired,
    * teardown attempts to close all managed Lucid connections. The callback must finish its
    * transactions and leave the handle open. Call `databasePath(confirmServerStopped)` first.
+   * One confirmation covers one locked run: acquiring the lock consumes it, so a later call needs
+   * `databasePath(true)` again. A run that fails before the lock is acquired keeps it for a retry.
    * Concurrent calls on the same Database are refused before cleanup ownership is taken.
    * Only SQLITE_BUSY during exclusive-lock acquisition receives stopped-server advice; other
    * failures retain their meaning. An isolated work or cleanup failure is thrown unchanged. When
@@ -128,7 +130,7 @@ export class OperatorDatabase {
    *   return archive.create({ source: { database } })
    * })
    * ```
-   * @throws InvalidArgumentsException when databasePath(true) has not completed.
+   * @throws InvalidArgumentsException when databasePath(true) has not completed since the last locked run.
    * @throws E_BACKUP_OPERATOR_CLEANUP when a managed pool fails to complete teardown silently, or
    * the primary handle remains open after its pool cleanup completes.
    * @throws AggregateError when operator work and cleanup both fail, or when multiple cleanup steps fail.
@@ -142,7 +144,9 @@ export class OperatorDatabase {
       throw new RuntimeException('An operator command is already using this database')
     OperatorDatabase.#activeOperators.add(this.#database)
     try {
-      return await runOperatorDatabase(this.#database, run)
+      return await runOperatorDatabase(this.#database, run, () => {
+        this.#confirmation = { state: 'unconfirmed' }
+      })
     } finally {
       OperatorDatabase.#activeOperators.delete(this.#database)
     }
@@ -391,7 +395,8 @@ async function closeManagedConnections(
  */
 async function runOperatorDatabase<T>(
   db: Database,
-  run: (connection: NativeDatabase) => Promise<T>
+  run: (connection: NativeDatabase) => Promise<T>,
+  onLocked: () => void
 ): Promise<T> {
   const errors: unknown[] = []
   let result!: T
@@ -404,6 +409,7 @@ async function runOperatorDatabase<T>(
     lease = { phase: 'handle_acquired', handle, client, owner }
     acquireExclusiveLock(handle)
     lease = { ...lease, phase: 'exclusive_locked' }
+    onLocked()
     const loan = createLoanPool(lease)
     client.pool = loan
     lease = { ...lease, phase: 'pool_swapped', loan }

@@ -5,6 +5,9 @@
 - `OperatorDatabase.run()` now throws `errors.E_BACKUP_OPERATOR_CLEANUP`, naming the primary
   connection and `write`, instead of `RuntimeException` when the primary handle stays open after
   its pool cleanup completes. Host commands that match the documented code now see this failure.
+- `OperatorDatabase.run()` consumes the `databasePath(true)` confirmation once it holds the
+  exclusive lock. A second `run()` on the same instance now throws `InvalidArgumentsException`
+  until `databasePath(true)` succeeds again. A run that fails before the lock keeps it for a retry.
 
 ## 0.10.0 - 2026-12-02
 

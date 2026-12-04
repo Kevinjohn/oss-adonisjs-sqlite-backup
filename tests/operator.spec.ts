@@ -169,6 +169,22 @@ test.group('OperatorDatabase.run', (group) => {
     }
   })
 
+  test('consumes the confirmation once a run holds the lock', async ({ assert }) => {
+    const live = join(root, 'live.db')
+    openDatabase(live).close()
+    const db = lucid(live)
+    const operator = confirmedOperator(db)
+    assert.equal(await operator.run(async () => 'first'), 'first')
+    await assert.rejects(
+      () => operator.run(async () => assert.fail('entered')),
+      InvalidArgumentsException,
+      /databasePath\(true\)/
+    )
+    assert.isFalse(db.manager.isConnected(db.primaryConnectionName))
+    operator.databasePath(true)
+    assert.equal(await operator.run(async () => 'second'), 'second')
+  })
+
   test('pins the Lucid handle across ordinary queries and transactions', async ({ assert }) => {
     const live = join(root, 'live.db')
     const seed = openDatabase(live)
