@@ -1,7 +1,7 @@
 import { RuntimeException } from '@adonisjs/core/exceptions'
 import type { ApplicationService } from '@adonisjs/core/types'
-import type { SqliteBackupFake } from '../backup_fake_scope.ts'
-import { SqliteBackupFakes, type SqliteBackupOverrides } from '../backup_fakes.ts'
+import { SqliteBackupFakes } from '../backup_fakes.ts'
+import type { SqliteBackupFake, SqliteBackupOverrides } from '../types.ts'
 
 export type { SqliteBackupFake, SqliteBackupOverrides }
 

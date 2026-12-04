@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Export the `SqliteBackupFake` and `SqliteBackupOverrides` types from
+  `@kevinjohn/adonisjs-sqlite-backup/types` and the package root as well as from `./testing`.
+  They are now defined once in `src/types.ts`.
+
 ## 0.10.0 - 2026-12-02
 
 - Add opt-in `pruneCooperatively()` to the configured `SqliteBackup` service and standalone

@@ -14,7 +14,15 @@ import {
   type SqliteBackupFake,
   type SqliteBackupOverrides,
 } from '../src/testing/main.ts'
-import type { BundleSummary } from '../src/types.ts'
+import type {
+  BundleSummary,
+  SqliteBackupFake as TypesSqliteBackupFake,
+  SqliteBackupOverrides as TypesSqliteBackupOverrides,
+} from '../src/types.ts'
+import type {
+  SqliteBackupFake as RootSqliteBackupFake,
+  SqliteBackupOverrides as RootSqliteBackupOverrides,
+} from '../index.ts'
 import { createTemporaryRoot } from './helpers.ts'
 
 async function bootApp(root: string, options: { registerProvider?: boolean } = {}) {
@@ -345,5 +353,14 @@ test.group('testing fakes', () => {
       (app: ApplicationService, overrides: SqliteBackupOverrides) => Promise<SqliteBackupFake>
     >()
     expectTypeOf<SqliteBackupFake>().toMatchTypeOf<Disposable>()
+  })
+
+  test('defines the fake types once in ./types and re-exports them from the root and ./testing', ({
+    expectTypeOf,
+  }) => {
+    expectTypeOf<TypesSqliteBackupFake>().toEqualTypeOf<SqliteBackupFake>()
+    expectTypeOf<RootSqliteBackupFake>().toEqualTypeOf<SqliteBackupFake>()
+    expectTypeOf<TypesSqliteBackupOverrides>().toEqualTypeOf<Partial<SqliteBackup>>()
+    expectTypeOf<RootSqliteBackupOverrides>().toEqualTypeOf<SqliteBackupOverrides>()
   })
 })

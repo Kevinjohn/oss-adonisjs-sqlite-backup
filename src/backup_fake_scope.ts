@@ -1,19 +1,4 @@
-/**
- * Active test fake scope for the `sqlite.backup` container service.
- * Call `restore()` or bind with `using` to remove the active overrides.
- */
-export interface SqliteBackupFake extends Disposable {
-  /**
-   * Remove the active overrides so the service calls its real methods again.
-   * Later calls on the same scope do nothing.
-   *
-   * @example
-   * ```ts
-   * fake.restore()
-   * ```
-   */
-  restore(): void
-}
+import type { SqliteBackupFake } from './types.ts'
 
 type ScopeState = { state: 'active'; restore: () => void } | { state: 'restored' }
 

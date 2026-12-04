@@ -1,12 +1,7 @@
 import { RuntimeException } from '@adonisjs/core/exceptions'
-import { SqliteBackupFakeScope, type SqliteBackupFake } from './backup_fake_scope.ts'
+import { SqliteBackupFakeScope } from './backup_fake_scope.ts'
 import type { SqliteBackup } from './sqlite_backup.ts'
-
-/**
- * Partial override map applied to the bound `sqlite.backup` service during a test.
- * An undefined value delegates to the original service.
- */
-export type SqliteBackupOverrides = Partial<SqliteBackup>
+import type { SqliteBackupFake, SqliteBackupOverrides } from './types.ts'
 
 type FakeState = { state: 'original' } | { state: 'overridden'; overrides: SqliteBackupOverrides }
 
