@@ -58,8 +58,14 @@ trusted records. A root override on verify or restore preparation retains the ap
 configured key.
 
 Verify and restore preparation refuse missing, non-regular, unreadable or invalid signatures
-with `E_BACKUP_INVALID`. Retention records missing or invalid signatures in `failed` and excludes
-those publications from `keep`. An underlying unexpected filesystem error while reading a
+with `E_BACKUP_INVALID`. Create writes the bundle name into the signed manifest. Under
+authenticity, verify, restore preparation and retention refuse a manifest whose `name` differs
+from its folder with `E_BACKUP_INVALID`. A signed bundle copied under a newer name still wins
+default selection, so verify and restore preparation fail on it without falling back; select the
+intended recovery point by name. Retention does not count it toward `keep`. A signed manifest without `name`, written by an earlier release,
+is accepted only when its `createdAt` equals the timestamp of its folder name. Retention records
+missing or invalid signatures and unbound names in `failed` and excludes those publications from
+`keep`. An underlying unexpected filesystem error while reading a
 signature can still abort the scan before removal. With authenticity omitted, verify, restore
 preparation and retention use their existing format-1 content checks without reading the signature.
 Listing reads publication metadata without authenticating it in either mode.
@@ -105,9 +111,9 @@ the error. The package freezes the snapshot and its diagnostic collections.
 
 | Field                   | When present                                                                                                                    |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `primaryFailure.error`  | First thrown value in a compound failure recorded by the backup failure registry. It is also the aggregate's `cause`.           |
+| `primaryFailure.error`  | First thrown value in a compound failure recorded by the backup failure details store. It is also the aggregate's `cause`.      |
 | `cleanupError`          | A filesystem cleanup failure for an owned bundle or staged restore file.                                                        |
-| `resourceCleanupErrors` | Native resource cleanup failures recorded by the backup failure registry, in observation order.                                 |
+| `resourceCleanupErrors` | Native resource cleanup failures recorded by the backup failure details store, in observation order.                            |
 | `pruneProgress`         | Observed `removed`, `abandoned` and per-item `failed` results. `archiveSyncFailed` indicates that the final archive sync threw. |
 
 Both new v0.9.0 codes are part of `BACKUP_ERROR_CODES` and `BackupErrorCode`.
@@ -117,7 +123,7 @@ and pending pool roles in its message. When the operator has multiple failures, 
 the native `AggregateError.errors` array for the failures in observation order.
 
 [Package exports](../index.ts), [error classes](../src/errors.ts), [diagnostic types](../src/types.ts),
-[diagnostic registry](../src/failure_details.ts), [prune](../src/prune.ts) and [operator teardown](../src/operator.ts).
+[failure details store](../src/failure_details.ts), [prune](../src/prune.ts) and [operator teardown](../src/operator.ts).
 
 ## Operator limits
 

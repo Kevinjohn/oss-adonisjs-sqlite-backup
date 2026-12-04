@@ -99,6 +99,12 @@ export interface LucidDatabaseConfig {
 /** Content of `manifest.json` inside each bundle. */
 export interface BundleManifest {
   format: 1
+  /**
+   * The bundle folder name. Manifests written before this field existed omit it. With archive
+   * authentication the signed name must equal the folder name, and a manifest without it must
+   * have a `createdAt` equal to the folder name's timestamp.
+   */
+  name?: string
   createdAt: string
   bytes: number
   sha256: string
