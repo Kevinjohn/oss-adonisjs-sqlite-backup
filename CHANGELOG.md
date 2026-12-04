@@ -9,6 +9,10 @@
   instead of failing with a `TypeError`. It also validates `config/backup.ts` as `defineConfig`
   does before writing the pre-migration bundle, so a config written without `defineConfig` (for
   example `keep: 0`) is refused before any directory is created or migration runs.
+- `db:upgrade` reports a failed pre-migration bundle with several failures as
+  `Upgrade failed: <primary failure>` followed by the recorded cleanup lines that `db:backup`
+  prints (`backup temp cleanup failed: …`, `backup native cleanup failed: …`), instead of
+  `Upgrade failed: AggregateError: …`. `error` and the exit code are unchanged.
 
 ## 0.10.0 - 2026-12-02
 

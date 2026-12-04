@@ -5,6 +5,8 @@ import { MigrationRunner } from '@adonisjs/lucid/migration'
 import { createBundle } from '../src/bundles.ts'
 import { defineConfig } from '../src/define_config.ts'
 import { prepareDirectory } from '../src/directory.ts'
+import { BackupErrorDetails } from '../src/errors.ts'
+import { logRecordedFailureDetails } from '../src/failure_output.ts'
 import { resolveFilesystemPath } from '../src/paths.ts'
 import { assertSafeLayout, normalizeConfiguredSqliteFilename } from '../src/source.ts'
 import type { BackupConfigInput } from '../src/types.ts'
@@ -14,7 +16,8 @@ import { preMigrationBackupDirectory } from '../src/upgrade.ts'
  * `node ace db:upgrade`: a verified pre-migration backup bundle, then the pending migrations. The
  * copy is skipped when the migrations table exists and Lucid reports nothing pending, so each
  * upgrade with pending migrations keeps one bundle; nothing removes those bundles automatically.
- * A failure is reported as one line; `error` and the exit code are left for a calling command.
+ * A failure is reported as one `Upgrade failed:` line, followed by any backup cleanup diagnostics
+ * recorded on it; `error` and the exit code are left for a calling command.
  */
 export default class DbUpgrade extends BaseCommand {
   static commandName = 'db:upgrade'
@@ -109,15 +112,19 @@ export default class DbUpgrade extends BaseCommand {
     }
   }
 
-  /** Reports a failure kept in `error` as one line, so Ace does not render it with the stack. */
+  /**
+   * Reports a failure kept in `error` without the stack: one headline, naming the recorded primary
+   * failure of a compound backup failure, then the diagnostics `db:backup` prints for it.
+   */
   async completed() {
     if (this.#childReportedFailure) return true
     if (!this.error) return false
+    const details = BackupErrorDetails.get(this.error)
+    const failure = details?.primaryFailure ? details.primaryFailure.error : this.error
     const detail =
-      this.error instanceof InvalidArgumentsException
-        ? `Error: ${this.error.message}`
-        : String(this.error)
+      failure instanceof InvalidArgumentsException ? `Error: ${failure.message}` : String(failure)
     this.logger.error(`Upgrade failed: ${detail}`)
+    logRecordedFailureDetails(this.logger, details)
     return true
   }
 }

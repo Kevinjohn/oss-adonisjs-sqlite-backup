@@ -24,6 +24,7 @@ import { defineConfig as defineDatabaseConfig } from '@adonisjs/lucid'
 import { BackupArchive } from '../index.ts'
 import { readManifest, verifyBundle } from '../src/bundles.ts'
 import { defineConfig } from '../src/define_config.ts'
+import { InternalHooks } from '../src/internal_hooks.ts'
 import type { BackupConfigInput } from '../src/types.ts'
 import { openDatabase } from '../src/native.ts'
 import { preMigrationBackupDirectory } from '../src/upgrade.ts'
@@ -482,6 +483,40 @@ test.group('db:upgrade', (group) => {
     assert.notInclude(errors[0]!.message, '\n')
     assert.include(booted.logs(), 'database/migrations/001_heroes')
     assert.include(booted.logs(), 'database/migrations/002_broken')
+  })
+
+  test('reports the primary failure and cleanup diagnostics of a failed backup bundle', async ({
+    assert,
+  }) => {
+    openDatabase(join(root, 'live.db')).exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+    writeMigration(
+      root,
+      '001_heroes',
+      "this.schema.createTable('heroes', (t) => t.increments('id'))"
+    )
+    const booted = await bootApp(root, { backups: join(root, 'backups') })
+    app = booted.app
+    const original = new Error('original copy failure')
+    const command = await InternalHooks.run(async () => {
+      using stepHook = new InternalHooks()
+      stepHook.onStep((step) => {
+        if (step === 'create:copied') throw original
+        if (step === 'create:cleanup') throw new Error('cleanup permission failure')
+      })
+      return await booted.upgrade()
+    })
+    assert.equal(command.exitCode, 1)
+    assert.instanceOf(command.error, AggregateError)
+    assert.strictEqual((command.error as AggregateError).cause, original)
+    const ace = await booted.app.container.make('ace')
+    const errors = ace.ui.logger
+      .getLogs()
+      .filter((log) => log.stream === 'stderr')
+      .map((log) => log.message)
+    assert.lengthOf(errors, 2)
+    assert.include(errors[0], 'Upgrade failed: Error: original copy failure')
+    assert.include(errors[1], 'backup temp cleanup failed: Error: cleanup permission failure')
+    assert.notInclude(tables(booted.live), 'heroes')
   })
 
   test('refuses a connection that is not better-sqlite3', async ({ assert }) => {
