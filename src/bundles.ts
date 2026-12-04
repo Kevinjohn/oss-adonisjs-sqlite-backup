@@ -14,7 +14,7 @@ import {
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { resolveArchiveAuthenticity, assertManifestSignature } from './authenticity.ts'
-import { BackupFailureRegistry } from './failure_details.ts'
+import { BackupFailureDetailsStore } from './failure_details.ts'
 import { assertDirectory } from './directory.ts'
 import { assertMigrations, readMigrationRows } from './migrations.ts'
 import { readDatabaseIntegrityProblem } from './checks.ts'
@@ -204,9 +204,28 @@ export function readManifest(
       cause,
     })
   }
-  if (authenticity !== undefined)
+  if (authenticity !== undefined) {
     assertManifestSignature(bundle, bytes, authenticity.verificationKey)
+    assertManifestNamesBundle(bundle, manifest)
+  }
   return manifest
+}
+
+/**
+ * A signed manifest must belong to its folder, or a signed bundle copied under a newer name would
+ * count as the newest recovery point. A manifest written before `name` existed is accepted only
+ * when its `createdAt` is the timestamp of its folder name.
+ */
+function assertManifestNamesBundle(bundle: BundleLocation, manifest: BundleManifest): void {
+  if (manifest.name !== undefined) {
+    if (manifest.name !== bundle.name) {
+      throw new E_BACKUP_INVALID(`bundle ${bundle.name} manifest names ${manifest.name}`)
+    }
+    return
+  }
+  if (Date.parse(manifest.createdAt) !== requireBundleTimestamp(bundle.name)) {
+    throw new E_BACKUP_INVALID(`bundle ${bundle.name} manifest is not bound to its name`)
+  }
 }
 
 /** Check a database file against a manifest: size, sha256, full integrity and FK checks. */
@@ -473,6 +492,7 @@ export async function createBundle(
     InternalHooks.step?.('create:checked', file)
     const manifest: BundleManifest = {
       format: 1,
+      name,
       createdAt: new Date(clock).toISOString(),
       bytes: statSync(file).size,
       sha256: hashFileSha256(file),
@@ -550,7 +570,7 @@ export async function createBundle(
   } else if (resourceCleanupErrors.length > 1) {
     message = 'native resource cleanup failed'
   }
-  throw BackupFailureRegistry.combine([primary, ...errors], message, {
+  throw BackupFailureDetailsStore.combine([primary, ...errors], message, {
     ...(bundleCleanupFailure ? { cleanupError: bundleCleanupFailure.error } : {}),
     ...(resourceCleanupErrors.length &&
     (creation.phase === 'failed' || resourceCleanupErrors.length > 1)
