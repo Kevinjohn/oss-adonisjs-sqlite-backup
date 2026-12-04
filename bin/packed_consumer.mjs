@@ -23,6 +23,9 @@ assert.equal(
 const root = await mkdtemp(join(tmpdir(), 'sqlite-backup-consumer-'))
 const fixture = fileURLToPath(new URL('./packed_consumer_fixture.mjs', import.meta.url))
 const typesFixture = fileURLToPath(new URL('./packed_consumer_types.ts', import.meta.url))
+const commandsTypesFixture = fileURLToPath(
+  new URL('./packed_consumer_commands.ts', import.meta.url)
+)
 const run = (command, args) => {
   const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', env: process.env })
   assert.equal(result.status, 0, `${command} ${args.join(' ')} failed`)
@@ -55,6 +58,7 @@ try {
   ])
   await copyFile(fixture, join(root, 'smoke.mjs'))
   await copyFile(typesFixture, join(root, 'smoke.ts'))
+  await copyFile(commandsTypesFixture, join(root, 'commands.ts'))
   await writeFile(
     join(root, 'tsconfig.json'),
     JSON.stringify({
@@ -66,7 +70,7 @@ try {
         skipLibCheck: true,
         strict: true,
       },
-      files: ['smoke.ts'],
+      files: ['smoke.ts', 'commands.ts'],
     })
   )
   run('pnpm', ['exec', 'tsc'])

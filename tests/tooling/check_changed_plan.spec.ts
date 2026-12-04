@@ -106,7 +106,7 @@ test('formatter configuration checks the whole tree', ({ assert }) => {
 
 test('lint allows no warnings and skips files ESLint ignores', async ({ assert }) => {
   assert.deepEqual(
-    readPlannedCommands(planChangedChecks(makeChangedFiles('commands/main.ts'))).lint,
+    readPlannedCommands(planChangedChecks(makeChangedFiles('commands/db_backup.ts'))).lint,
     ['pnpm', 'lint']
   )
   // The repository's own lint script carries the zero-warning limit for every caller.

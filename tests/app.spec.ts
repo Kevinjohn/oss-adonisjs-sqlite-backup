@@ -32,6 +32,7 @@ import { verifyBundle } from '../src/bundles.ts'
 import { openDatabase } from '../src/native.ts'
 import { acquireLock } from '../src/lock.ts'
 import {
+  commandsLoader,
   countItems,
   failDirectorySync,
   startChild,
@@ -81,7 +82,7 @@ async function bootApp(
           () => import('@adonisjs/lucid/database_provider'),
           () => import('../providers/sqlite_backup_provider.js'),
         ],
-        commands: [() => import('../commands/main.js')],
+        commands: [async () => commandsLoader],
       },
     })
     .create(pathToFileURL(`${root}/`))

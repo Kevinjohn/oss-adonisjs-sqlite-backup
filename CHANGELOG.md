@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The `./commands` type declarations are now the ones the Ace command indexer generates, matching
+  the shipped loader. `getCommand` is typed `Promise<Command | null>` instead of
+  `Promise<typeof DbBackup | typeof DbUpgrade | null>`; narrow the result yourself if you relied
+  on the command class type. Runtime behaviour is unchanged.
+
 ## 0.10.0 - 2026-12-02
 
 - Add opt-in `pruneCooperatively()` to the configured `SqliteBackup` service and standalone

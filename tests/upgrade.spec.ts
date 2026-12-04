@@ -28,7 +28,7 @@ import type { BackupConfigInput } from '../src/types.ts'
 import { openDatabase } from '../src/native.ts'
 import { preMigrationBackupDirectory } from '../src/upgrade.ts'
 import DbUpgrade from '../commands/db_upgrade.ts'
-import { startChild, stopChild, createTemporaryRoot } from './helpers.ts'
+import { commandsLoader, startChild, stopChild, createTemporaryRoot } from './helpers.ts'
 
 // Migration files live in a temporary directory, so they import Lucid by absolute URL.
 const schemaModule = pathToFileURL(createRequire(import.meta.url).resolve('@adonisjs/lucid/schema'))
@@ -80,7 +80,7 @@ async function bootApp(
           () => import('@adonisjs/lucid/database_provider'),
           () => import('../providers/sqlite_backup_provider.js'),
         ],
-        commands: [() => import('@adonisjs/lucid/commands'), () => import('../commands/main.js')],
+        commands: [() => import('@adonisjs/lucid/commands'), async () => commandsLoader],
       },
     })
     .create(pathToFileURL(`${root}/`))
