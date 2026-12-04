@@ -24,6 +24,7 @@ import { defineConfig as defineDatabaseConfig } from '@adonisjs/lucid'
 import { BackupArchive } from '../index.ts'
 import { readManifest, verifyBundle } from '../src/bundles.ts'
 import { defineConfig } from '../src/define_config.ts'
+import { InternalHooks } from '../src/internal_hooks.ts'
 import type { BackupConfigInput } from '../src/types.ts'
 import { openDatabase } from '../src/native.ts'
 import { preMigrationBackupDirectory } from '../src/upgrade.ts'
@@ -203,6 +204,83 @@ test.group('db:upgrade', (group) => {
     assert.include(booted.logs(), `Pre-upgrade backup written ${bundle.path}`)
     assert.include(booted.logs(), 'live database uses journal_mode=delete, not WAL')
     assert.deepEqual(tables(join(bundle.path, 'db.sqlite')), ['villains'])
+  })
+
+  test('skips the pre-migration backup bundle when no migration is pending', async ({ assert }) => {
+    openDatabase(join(root, 'live.db')).exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+    writeMigration(
+      root,
+      '001_heroes',
+      "this.schema.createTable('heroes', (t) => t.increments('id'))"
+    )
+    const booted = await bootApp(root, { backups: join(root, 'backups') })
+    app = booted.app
+    const directory = join(root, 'backups', 'pre-migration')
+    // The first run sees a table without a migrations table, so it still writes a bundle.
+    const first = await booted.upgrade()
+    first.assertSucceeded()
+    const bundle = verifyBundle(directory)
+    assert.deepEqual(tables(join(bundle.path, 'db.sqlite')), ['villains'])
+    const repeated = await booted.upgrade()
+    repeated.assertSucceeded()
+    assert.deepEqual(
+      readdirSync(directory).filter((name) => name.startsWith('bak-')),
+      [bundle.name]
+    )
+    assert.lengthOf(booted.logs().split('Pre-upgrade backup written'), 2)
+    assert.include(booted.logs(), 'No pending migrations; pre-upgrade backup skipped')
+    assert.include(booted.logs(), 'Already up to date')
+  })
+
+  test('backs up before an empty journal lets Lucid load a schema dump', async ({ assert }) => {
+    const seed = openDatabase(join(root, 'live.db'))
+    try {
+      seed.exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+      seed.exec(
+        'CREATE TABLE adonis_schema (id INTEGER PRIMARY KEY, name VARCHAR, batch INTEGER, migration_time DATETIME)'
+      )
+    } finally {
+      seed.close()
+    }
+    mkdirSync(join(root, 'database', 'migrations'), { recursive: true })
+    mkdirSync(join(root, 'database', 'schema'))
+    writeFileSync(
+      join(root, 'database', 'schema', 'sqlite-schema.sql'),
+      'CREATE TABLE heroes (id INTEGER PRIMARY KEY);\n'
+    )
+    const booted = await bootApp(root, { backups: join(root, 'backups') })
+    app = booted.app
+    // Loading the dump needs the sqlite3 CLI, so the outcome of the upgrade itself is not asserted.
+    await booted.upgrade()
+    const bundle = verifyBundle(join(root, 'backups', 'pre-migration'))
+    assert.deepEqual(tables(join(bundle.path, 'db.sqlite')), ['villains', 'adonis_schema'])
+    assert.notInclude(booted.logs(), 'pre-upgrade backup skipped')
+  })
+
+  test('backs up and migrates when Lucid cannot list the migrations table', async ({ assert }) => {
+    const seed = openDatabase(join(root, 'live.db'))
+    try {
+      seed.exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+      // No migration_time column: listing fails, while migrating reads only name and batch.
+      seed.exec('CREATE TABLE adonis_schema (id INTEGER PRIMARY KEY, name VARCHAR, batch INTEGER)')
+      seed.exec("INSERT INTO adonis_schema (name, batch) VALUES ('known migration', 1)")
+      seed.exec('CREATE TABLE adonis_schema_versions (version INTEGER PRIMARY KEY)')
+      seed.exec('INSERT INTO adonis_schema_versions (version) VALUES (2)')
+    } finally {
+      seed.close()
+    }
+    writeMigration(
+      root,
+      '001_heroes',
+      "this.schema.createTable('heroes', (t) => t.increments('id'))"
+    )
+    const booted = await bootApp(root, { backups: join(root, 'backups') })
+    app = booted.app
+    const command = await booted.upgrade()
+    command.assertSucceeded()
+    const bundle = verifyBundle(join(root, 'backups', 'pre-migration'))
+    assert.notInclude(tables(join(bundle.path, 'db.sqlite')), 'heroes')
+    assert.include(tables(booted.live), 'heroes')
   })
 
   test('signs the pre-migration bundle with the configured key', async ({ assert }) => {
@@ -458,6 +536,40 @@ test.group('db:upgrade', (group) => {
     assert.include(booted.logs(), 'database/migrations/002_broken')
   })
 
+  test('reports the primary failure and cleanup diagnostics of a failed backup bundle', async ({
+    assert,
+  }) => {
+    openDatabase(join(root, 'live.db')).exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+    writeMigration(
+      root,
+      '001_heroes',
+      "this.schema.createTable('heroes', (t) => t.increments('id'))"
+    )
+    const booted = await bootApp(root, { backups: join(root, 'backups') })
+    app = booted.app
+    const original = new Error('original copy failure')
+    const command = await InternalHooks.run(async () => {
+      using stepHook = new InternalHooks()
+      stepHook.onStep((step) => {
+        if (step === 'create:copied') throw original
+        if (step === 'create:cleanup') throw new Error('cleanup permission failure')
+      })
+      return await booted.upgrade()
+    })
+    assert.equal(command.exitCode, 1)
+    assert.instanceOf(command.error, AggregateError)
+    assert.strictEqual((command.error as AggregateError).cause, original)
+    const ace = await booted.app.container.make('ace')
+    const errors = ace.ui.logger
+      .getLogs()
+      .filter((log) => log.stream === 'stderr')
+      .map((log) => log.message)
+    assert.lengthOf(errors, 2)
+    assert.include(errors[0], 'Upgrade failed: Error: original copy failure')
+    assert.include(errors[1], 'backup temp cleanup failed: Error: cleanup permission failure')
+    assert.notInclude(tables(booted.live), 'heroes')
+  })
+
   test('refuses a connection that is not better-sqlite3', async ({ assert }) => {
     writeMigration(
       root,
@@ -530,6 +642,64 @@ test.group('db:upgrade', (group) => {
       db.getRawConnection = original
     }
     assert.isFalse(existsSync(backups))
+    assert.notInclude(tables(booted.live), 'heroes')
+  })
+
+  test('refuses a connection without a filename before backing up or migrating', async ({
+    assert,
+  }) => {
+    openDatabase(join(root, 'live.db')).exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+    writeMigration(
+      root,
+      '001_heroes',
+      "this.schema.createTable('heroes', (t) => t.increments('id'))"
+    )
+    const backups = join(root, 'backups')
+    const booted = await bootApp(root, { backups })
+    app = booted.app
+    const db = await booted.app.container.make('lucid.db')
+    const original = db.getRawConnection.bind(db)
+    db.getRawConnection = ((name: string) => {
+      const connection = original(name)
+      return connection
+        ? { ...connection, config: { ...connection.config, connection: {} } }
+        : connection
+    }) as typeof db.getRawConnection
+    try {
+      const command = await booted.upgrade()
+      assert.equal(command.exitCode, 1)
+      assert.include(
+        booted.logs(),
+        'Upgrade failed: Error: db:upgrade requires a file-backed SQLite connection'
+      )
+    } finally {
+      db.getRawConnection = original
+    }
+    assert.isFalse(existsSync(backups))
+    assert.notInclude(tables(booted.live), 'heroes')
+  })
+
+  test('validates a backup config written without defineConfig before backing up', async ({
+    assert,
+  }) => {
+    openDatabase(join(root, 'live.db')).exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+    writeMigration(
+      root,
+      '001_heroes',
+      "this.schema.createTable('heroes', (t) => t.increments('id'))"
+    )
+    const backups = join(root, 'backups')
+    const booted = await bootApp(root)
+    app = booted.app
+    booted.app.config.set('backup', { directory: backups, keep: 0 })
+    const command = await booted.upgrade()
+    assert.equal(command.exitCode, 1)
+    assert.include(
+      booted.logs(),
+      'Upgrade failed: Error: backup keep must be an integer >= 1 (got 0)'
+    )
+    assert.isFalse(existsSync(backups))
+    assert.isFalse(existsSync(`${booted.live}.backups`))
     assert.notInclude(tables(booted.live), 'heroes')
   })
 

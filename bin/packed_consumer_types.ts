@@ -1,3 +1,4 @@
+import type { ApplicationService } from '@adonisjs/core/types'
 import type { Database } from '@adonisjs/lucid/database'
 import {
   configure,
@@ -11,13 +12,24 @@ import type {
   BackupErrorCode as RootErrorCode,
   DirectoryLock as RootLock,
   NativeDatabase as RootDatabase,
+  SqliteBackupFake as RootFake,
+  SqliteBackupOverrides as RootOverrides,
 } from '@kevinjohn/adonisjs-sqlite-backup'
 import type {
   BackupErrorCode,
   DirectoryLock,
   NativeDatabase,
   BackupConfigInput,
+  SqliteBackupFake,
+  SqliteBackupOverrides,
 } from '@kevinjohn/adonisjs-sqlite-backup/types'
+import {
+  fakeSqliteBackup,
+  sqliteBackupFakes,
+  type SqliteBackupFakeManager,
+  type SqliteBackupFake as TestingFake,
+  type SqliteBackupOverrides as TestingOverrides,
+} from '@kevinjohn/adonisjs-sqlite-backup/testing'
 import BackupProvider from '@kevinjohn/adonisjs-sqlite-backup/sqlite_backup_provider'
 import backup from '@kevinjohn/adonisjs-sqlite-backup/services/main'
 
@@ -54,4 +66,16 @@ export function publicTypes(
   // @ts-expect-error Owned and borrowed sources are mutually exclusive.
   void archive.create({ livePath: path, source: { database } })
   return [defineConfig(config), rootCode, rootLock, operation]
+}
+
+export async function fakeTypes(app: ApplicationService) {
+  const overrides: SqliteBackupOverrides = { list: () => [] }
+  const rootOverrides: RootOverrides = overrides
+  const testingOverrides: TestingOverrides = rootOverrides
+  const fake: SqliteBackupFake = await fakeSqliteBackup(app, testingOverrides)
+  const rootFake: RootFake = fake
+  const testingFake: TestingFake = rootFake
+  testingFake.restore()
+  const fakes: SqliteBackupFakeManager = await sqliteBackupFakes(app)
+  fakes.restore()
 }

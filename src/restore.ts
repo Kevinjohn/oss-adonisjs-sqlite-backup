@@ -8,7 +8,7 @@ import {
 } from './bundles.ts'
 import { assertDirectory } from './directory.ts'
 import { E_BACKUP_INVALID, E_BACKUP_NOT_FOUND, E_BACKUP_UNSAFE } from './errors.ts'
-import { BackupFailureRegistry } from './failure_details.ts'
+import { BackupFailureDetailsStore } from './failure_details.ts'
 import { syncPath } from './fs.ts'
 import { InternalHooks } from './internal_hooks.ts'
 import { DATABASE, READY } from './names.ts'
@@ -125,7 +125,7 @@ export function prepareRestore(input: {
       for (const path of new Set([target, resolvedTargetPath]))
         if (matchesCreatedRestoreFile(path)) rmSync(path, { force: true })
     } catch (cleanupError) {
-      throw BackupFailureRegistry.combine([error, cleanupError], 'restore and cleanup failed', {
+      throw BackupFailureDetailsStore.combine([error, cleanupError], 'restore and cleanup failed', {
         cleanupError,
       })
     }

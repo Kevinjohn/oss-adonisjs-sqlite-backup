@@ -11,10 +11,20 @@ import { openDatabase } from '../src/native.ts'
 import { SqliteBackup } from '../src/sqlite_backup.ts'
 import {
   fakeSqliteBackup,
+  sqliteBackupFakes,
   type SqliteBackupFake,
+  type SqliteBackupFakeManager,
   type SqliteBackupOverrides,
 } from '../src/testing/main.ts'
-import type { BundleSummary } from '../src/types.ts'
+import type {
+  BundleSummary,
+  SqliteBackupFake as TypesSqliteBackupFake,
+  SqliteBackupOverrides as TypesSqliteBackupOverrides,
+} from '../src/types.ts'
+import type {
+  SqliteBackupFake as RootSqliteBackupFake,
+  SqliteBackupOverrides as RootSqliteBackupOverrides,
+} from '../index.ts'
 import { commandsLoader, createTemporaryRoot } from './helpers.ts'
 
 async function bootApp(root: string, options: { registerProvider?: boolean } = {}) {
@@ -290,6 +300,43 @@ test.group('testing fakes', () => {
     }
   })
 
+  test('sqliteBackupFakes restore() clears a lost scope without letting it clear a newer fake', async ({
+    assert,
+  }) => {
+    const { root, cleanup } = createTemporaryRoot()
+    const { app, live } = await bootApp(root)
+    try {
+      const backup = await app.container.make('sqlite.backup')
+
+      // Restoring with no active fake does nothing.
+      const fakes = await sqliteBackupFakes(app)
+      fakes.restore()
+      assert.equal(backup.livePath(), live)
+
+      // A test that loses its scope (no `using`, no restore()) leaves the fake active.
+      const lost = await fakeSqliteBackup(app, { livePath: () => '/fake/lost.sqlite' })
+      assert.equal(backup.livePath(), '/fake/lost.sqlite')
+
+      fakes.restore()
+      assert.equal(backup.livePath(), live)
+      fakes.restore()
+      assert.equal(backup.livePath(), live)
+
+      using newer = await fakeSqliteBackup(app, { livePath: () => '/fake/newer.sqlite' })
+      assert.equal(backup.livePath(), '/fake/newer.sqlite')
+
+      // The stale scope belongs to the cleared install and leaves the newer fake active.
+      lost.restore()
+      assert.equal(backup.livePath(), '/fake/newer.sqlite')
+
+      newer.restore()
+      assert.equal(backup.livePath(), live)
+    } finally {
+      await app.terminate()
+      cleanup()
+    }
+  })
+
   test('rejects installing a fake when the provider is not registered', async ({ assert }) => {
     const { root, cleanup } = createTemporaryRoot()
     const { app } = await bootApp(root, { registerProvider: false })
@@ -297,6 +344,10 @@ test.group('testing fakes', () => {
       await assert.rejects(() => fakeSqliteBackup(app, {}), RuntimeException)
       await assert.rejects(
         () => fakeSqliteBackup(app, {}),
+        /Register the SQLite backup provider before installing a test fake/
+      )
+      await assert.rejects(
+        () => sqliteBackupFakes(app),
         /Register the SQLite backup provider before installing a test fake/
       )
     } finally {
@@ -344,6 +395,19 @@ test.group('testing fakes', () => {
     expectTypeOf(fakeSqliteBackup).toEqualTypeOf<
       (app: ApplicationService, overrides: SqliteBackupOverrides) => Promise<SqliteBackupFake>
     >()
+    expectTypeOf(sqliteBackupFakes).toEqualTypeOf<
+      (app: ApplicationService) => Promise<SqliteBackupFakeManager>
+    >()
+    expectTypeOf<SqliteBackupFakeManager>().toEqualTypeOf<{ restore(): void }>()
     expectTypeOf<SqliteBackupFake>().toMatchTypeOf<Disposable>()
+  })
+
+  test('defines the fake types once in ./types and re-exports them from the root and ./testing', ({
+    expectTypeOf,
+  }) => {
+    expectTypeOf<TypesSqliteBackupFake>().toEqualTypeOf<SqliteBackupFake>()
+    expectTypeOf<RootSqliteBackupFake>().toEqualTypeOf<SqliteBackupFake>()
+    expectTypeOf<TypesSqliteBackupOverrides>().toEqualTypeOf<Partial<SqliteBackup>>()
+    expectTypeOf<RootSqliteBackupOverrides>().toEqualTypeOf<SqliteBackupOverrides>()
   })
 })
