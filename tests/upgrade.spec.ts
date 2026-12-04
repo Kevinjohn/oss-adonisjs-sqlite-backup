@@ -205,6 +205,32 @@ test.group('db:upgrade', (group) => {
     assert.deepEqual(tables(join(bundle.path, 'db.sqlite')), ['villains'])
   })
 
+  test('skips the pre-migration backup bundle when no migration is pending', async ({ assert }) => {
+    openDatabase(join(root, 'live.db')).exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+    writeMigration(
+      root,
+      '001_heroes',
+      "this.schema.createTable('heroes', (t) => t.increments('id'))"
+    )
+    const booted = await bootApp(root, { backups: join(root, 'backups') })
+    app = booted.app
+    const directory = join(root, 'backups', 'pre-migration')
+    // The first run sees a table without a migrations table, so it still writes a bundle.
+    const first = await booted.upgrade()
+    first.assertSucceeded()
+    const bundle = verifyBundle(directory)
+    assert.deepEqual(tables(join(bundle.path, 'db.sqlite')), ['villains'])
+    const repeated = await booted.upgrade()
+    repeated.assertSucceeded()
+    assert.deepEqual(
+      readdirSync(directory).filter((name) => name.startsWith('bak-')),
+      [bundle.name]
+    )
+    assert.lengthOf(booted.logs().split('Pre-upgrade backup written'), 2)
+    assert.include(booted.logs(), 'No pending migrations; pre-upgrade backup skipped')
+    assert.include(booted.logs(), 'Already up to date')
+  })
+
   test('signs the pre-migration bundle with the configured key', async ({ assert }) => {
     const { privateKey: signingKey, publicKey: verificationKey } = generateKeyPairSync('ed25519')
     const db = openDatabase(join(root, 'live.db'))

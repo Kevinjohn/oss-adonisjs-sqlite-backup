@@ -10,8 +10,10 @@ import type { BackupConfig } from '../src/types.ts'
 import { preMigrationBackupDirectory } from '../src/upgrade.ts'
 
 /**
- * `node ace db:upgrade`: a verified pre-migration backup bundle, then the pending migrations. A
- * failure is reported as one line; `error` and the exit code are left for a calling command.
+ * `node ace db:upgrade`: a verified pre-migration backup bundle, then the pending migrations. The
+ * copy is skipped when the migrations table exists and Lucid reports nothing pending, so each
+ * upgrade with pending migrations keeps one bundle; nothing removes those bundles automatically.
+ * A failure is reported as one line; `error` and the exit code are left for a calling command.
  */
 export default class DbUpgrade extends BaseCommand {
   static commandName = 'db:upgrade'
@@ -51,18 +53,32 @@ export default class DbUpgrade extends BaseCommand {
       const config = this.app.config.get<BackupConfig | undefined>('backup', undefined)
       const directory = preMigrationBackupDirectory(dbPath, config?.directory)
       assertSafeLayout(resolveFilesystemPath(dbPath), resolveFilesystemPath(directory))
-      prepareDirectory(directory)
-      // Use the journal table for the connection being migrated and the application's backup policy.
-      const bundle = await createBundle({
-        livePath: dbPath,
-        directory,
-        migrationsTable: connectionConfig.migrations?.tableName,
-        lockTimeoutMs: config?.lockTimeoutMs,
-        requireWal: config?.requireWal,
-        authenticity: config?.authenticity,
-      })
-      for (const warning of bundle.warnings) this.logger.warning(warning)
-      this.logger.success(`Pre-upgrade backup written ${bundle.path}`)
+      const migrationsTable = connectionConfig.migrations?.tableName
+      // Lucid's `getList()` creates a missing migrations table, so it is asked only when the table
+      // already exists; otherwise the copy is taken first, without that table.
+      const journaled = await db
+        .connection(db.primaryConnectionName)
+        .schema.hasTable(migrationsTable ?? 'adonis_schema')
+      const listed = journaled
+        ? await new MigrationRunner(db, this.app, { direction: 'up' }).getList()
+        : undefined
+      const pending = !listed || listed.some((migration) => migration.status === 'pending')
+      if (pending) {
+        prepareDirectory(directory)
+        // Use the journal table for the connection being migrated and the application's backup policy.
+        const bundle = await createBundle({
+          livePath: dbPath,
+          directory,
+          migrationsTable,
+          lockTimeoutMs: config?.lockTimeoutMs,
+          requireWal: config?.requireWal,
+          authenticity: config?.authenticity,
+        })
+        for (const warning of bundle.warnings) this.logger.warning(warning)
+        this.logger.success(`Pre-upgrade backup written ${bundle.path}`)
+      } else {
+        this.logger.log('No pending migrations; pre-upgrade backup skipped')
+      }
     }
     // Lucid's migration runner, not `migration:run`: a nested command renders its own failure
     // with the stack, and only that command's `completed()` could stop it.

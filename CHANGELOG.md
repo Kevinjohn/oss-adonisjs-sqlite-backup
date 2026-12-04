@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `db:upgrade` skips the pre-migration backup bundle when the migrations table already exists and
+  Lucid reports no pending migration, logging `No pending migrations; pre-upgrade backup skipped`.
+  Each upgrade with pending migrations still writes one bundle first.
+
 ## 0.10.0 - 2026-12-02
 
 - Add opt-in `pruneCooperatively()` to the configured `SqliteBackup` service and standalone
