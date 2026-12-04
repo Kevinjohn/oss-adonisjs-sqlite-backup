@@ -239,8 +239,9 @@ function observeClientDestroy(
   client: ManagedClient,
   recordRejection: (error: unknown) => void
 ): () => void {
-  // Knex installs its public methods as configurable own properties on the callable instance.
-  const descriptor = Object.getOwnPropertyDescriptor(client, 'destroy')!
+  // Knex 3 installs its public methods as configurable own properties on the callable instance;
+  // restore an inherited method by removing the wrapper instead.
+  const descriptor = Object.getOwnPropertyDescriptor(client, 'destroy')
   const destroy = client.destroy
   Object.defineProperty(client, 'destroy', {
     configurable: true,
@@ -253,7 +254,10 @@ function observeClientDestroy(
       }
     },
   })
-  return () => Object.defineProperty(client, 'destroy', descriptor)
+  return () => {
+    if (descriptor) Object.defineProperty(client, 'destroy', descriptor)
+    else Reflect.deleteProperty(client, 'destroy')
+  }
 }
 
 /** Keep cleanup observation active until every close started by Lucid has settled. */

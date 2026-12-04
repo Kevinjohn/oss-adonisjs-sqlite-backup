@@ -461,6 +461,30 @@ test.group('OperatorDatabase.run', (group) => {
     }
   })
 
+  test('restores an inherited Knex destroy and keeps the work error', async ({ assert }) => {
+    const live = join(root, 'live.db')
+    openDatabase(live).close()
+    const db = lucid(live)
+    const knex = db.connection().getWriteClient() as unknown as { destroy(): Promise<void> }
+    const own = Object.getOwnPropertyDescriptor(knex, 'destroy')!
+    Reflect.deleteProperty(knex, 'destroy')
+    Object.setPrototypeOf(knex, Object.create(Object.getPrototypeOf(knex), { destroy: own }))
+    const work = new Error('work failed')
+    let handle!: ReturnType<typeof openDatabase>
+    try {
+      await confirmedOperator(db).run(async (borrowed) => {
+        handle = borrowed as typeof handle
+        throw work
+      })
+      assert.fail('Expected the work failure')
+    } catch (error) {
+      assert.equal(error, work)
+    }
+    assert.isFalse(Object.hasOwn(knex, 'destroy'))
+    assert.equal(knex.destroy, own.value)
+    assert.isFalse((handle as typeof handle & { open: boolean }).open)
+  })
+
   test('does not replace a handle rejected by the configured validator', async ({ assert }) => {
     const live = join(root, 'live.db')
     const seed = openDatabase(live)
