@@ -14,7 +14,7 @@ As a host developer, I want to override selected methods on the configured backu
 - Pass the application and a partial `SqliteBackup` override map. The helper rejects if the provider has not registered its fake registry or if that application already has an active fake.
 - The container's `sqlite.backup` singleton and the boot-aware `services/main` import share the same proxy for that application. Overridden methods use the supplied implementation. Omitted members delegate to the real service. Since v0.9.0, an explicitly `undefined` override also delegates to the real service. In v0.8.0, reading that member instead returned `undefined`. Normal service resolution still requires the application's backup configuration.
 - Use `using` to restore the service at scope exit or call `restore()` early. Further disposal or restoration of that scope has no effect. Standalone class instances are outside the provider's proxy.
-- Call `restore()` on `await sqliteBackupFakes(app)`, for example in a group teardown, to remove the application's active fake when a test lost its scope. It has no effect when no fake is active. `sqliteBackupFakes(app)` rejects when the provider is not registered. A scope from before that call no longer removes a later fake.
+- Call `restore()` on `await sqliteBackupFakes(app)`, for example in an each-test teardown (`group.each.teardown`), to remove the application's active fake when a test lost its scope. It has no effect when no fake is active. `sqliteBackupFakes(app)` rejects when the provider is not registered. A scope from before that call no longer removes a later fake.
 
 ## User flow
 
@@ -26,7 +26,7 @@ flowchart TD
     D --> E["Restore explicitly or leave the disposable scope"]
     E --> F["Subsequent service calls use the real methods"]
     D --> G["Test fails before restoring its fake"]
-    G --> H["Group teardown calls restore() on sqliteBackupFakes(app)"]
+    G --> H["Each-test teardown (group.each.teardown) calls restore() on sqliteBackupFakes(app)"]
     H --> F
 ```
 

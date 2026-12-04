@@ -167,9 +167,9 @@ stopped. See the [operator command guide](user-stories/operator-guards/us-op-07-
 ## Testing
 
 Override service methods with `using fake = await fakeSqliteBackup(app, { list: () => [] })` from
-`@kevinjohn/adonisjs-sqlite-backup/testing`. Call `(await sqliteBackupFakes(app)).restore()` in a
-group teardown so a test that fails before restoring its fake does not leave the overrides active for
-later tests.
+`@kevinjohn/adonisjs-sqlite-backup/testing`. Call `(await sqliteBackupFakes(app)).restore()` in an
+each-test teardown (`group.each.teardown`) so a test that fails before restoring its fake does not
+leave the overrides active for later tests.
 
 ## Limits
 
