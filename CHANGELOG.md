@@ -40,6 +40,22 @@
   private-root check, bundle-name filter and live-database refusal still apply. `db:backup create`
   still refuses `--directory`.
 
+- `db:upgrade` skips the pre-migration backup bundle when the migrations table already exists and
+  Lucid lists at least one migration and none pending, logging `No pending migrations; pre-upgrade backup skipped`.
+  Each upgrade with pending migrations still writes one bundle first.
+- `db:upgrade` refuses a primary connection without a string `filename` as not file-backed,
+  instead of failing with a `TypeError`. It also validates `config/backup.ts` as `defineConfig`
+  does before writing the pre-migration bundle, so a config written without `defineConfig` (for
+  example `keep: 0`) is refused before any directory is created or migration runs.
+- `db:upgrade` reports a failed pre-migration bundle with several failures as
+  `Upgrade failed: <primary failure>` followed by the recorded cleanup lines that `db:backup`
+  prints (`backup temp cleanup failed: …`, `backup native cleanup failed: …`), instead of
+  `Upgrade failed: AggregateError: …`. `error` and the exit code are unchanged.
+- `db:backup prune` warns `kept invalid bundle <name>: <reason>` for a bundle that failed
+  verification and was left in place, and `could not remove <name>: <reason>` for a failed
+  removal, instead of `could not prune` for both. The `--keep` help, `keep` TSDoc and config stub
+  now say verified bundles. `PruneResult.failed` is unchanged.
+
 ## 0.10.0 - 2026-12-02
 
 - Add opt-in `pruneCooperatively()` to the configured `SqliteBackup` service and standalone

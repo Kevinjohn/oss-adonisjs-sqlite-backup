@@ -67,7 +67,7 @@ export interface BackupConfigInput {
   connection?: string
   /** Directory holding the bundles. Must not contain the live database. */
   directory?: string
-  /** READY bundles kept by `prune` (the `--keep` flag overrides it). Default 7. */
+  /** Verified bundles kept by `prune` (the `--keep` flag overrides it). Default 7. */
   keep?: number
   /** Directory-lock wait before `E_BACKUP_LOCKED`: integer milliseconds 0–2,147,483,647. Default 0. */
   lockTimeoutMs?: number

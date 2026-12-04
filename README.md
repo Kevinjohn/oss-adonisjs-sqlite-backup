@@ -152,7 +152,9 @@ the previous trusted public key to verify and restore bundles created with that 
 `db:upgrade` uses Lucid's primary `better-sqlite3` connection and its configured migration table.
 It runs migrations without making a bundle for an in-memory database or a database with no tables.
 Otherwise it writes a verified bundle to the `pre-migration` subdirectory of the configured backup
-directory, or to `<database>.backups` beside the database when no directory is configured. It uses
+directory, or to `<database>.backups` beside the database when no directory is configured. When the
+migrations table already exists and Lucid lists at least one migration and none pending, it skips that bundle and
+logs `No pending migrations; pre-upgrade backup skipped`. It uses
 the same `lockTimeoutMs` and `requireWal` settings as `db:backup create`. With
 [archive authentication](#authenticating-off-host-backups) enabled, it also applies that policy.
 Migrations start only after backup creation resolves successfully, including create finalization.
@@ -194,7 +196,8 @@ leave the overrides active for later tests.
   `READY` bundle under the archive lock. Use Ace or a separate worker when even one synchronous
   bundle check would cause unacceptable request latency.
 - **Retention counts verified bundles.** Pruning records recognized content and signature failures and leaves those bundles in place for
-  inspection. Ace exits nonzero when it reports a bundle failure. An unrecognized operational error,
+  inspection. Ace warns `kept invalid bundle <name>: <reason>` for those bundles and
+  `could not remove <name>: <reason>` for a failed removal, and exits nonzero when it reports either. An unrecognized operational error,
   such as a disk read failure during verification, aborts the scan before removal begins.
 
 ## Errors

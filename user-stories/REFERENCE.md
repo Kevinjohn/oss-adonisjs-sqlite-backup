@@ -95,8 +95,9 @@ The function then attempts lock release. A release-only failure leaves the publi
 A single failure is propagated. Multiple failures are reported in a native `AggregateError`.
 The original operation failure, or the first cleanup failure when creation succeeded, is first in
 `errors` and is also the `cause`. Later cleanup failures follow in observation order. Call
-`errors.BackupErrorDetails.get(error)` for typed bundle and native cleanup diagnostics. Ace reports
-the failure and its recorded diagnostics and exits nonzero. A failure before lock acquisition
+`errors.BackupErrorDetails.get(error)` for typed bundle and native cleanup diagnostics.
+`db:backup create` and `db:upgrade` report the original failure and its recorded cleanup
+diagnostics and exit nonzero. A failure before lock acquisition
 has no acquired lock to release.
 
 Implementation: [createBundle](../src/bundles.ts), [acquireLock](../src/lock.ts) and

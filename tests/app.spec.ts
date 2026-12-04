@@ -7,6 +7,7 @@ import { testWithHooks as test } from './helpers.ts'
 import Database from 'better-sqlite3'
 import { generateKeyPairSync } from 'node:crypto'
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -15,7 +16,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { InvalidArgumentsException, RuntimeException } from '@adonisjs/core/exceptions'
 import { IgnitorFactory } from '@adonisjs/core/factories'
@@ -352,7 +353,7 @@ test.group('db:backup inside a booted AdonisJS + Lucid app', (group) => {
     try {
       const prune = await ace.exec('db:backup', ['prune'])
       prune.assertFailed()
-      prune.assertLogMatches(/could not prune/)
+      prune.assertLogMatches(new RegExp(`could not remove ${basename(oldest)}: `))
       assert.lengthOf(backup.list(), 8)
     } finally {
       chmodSync(oldest, 0o700)
@@ -360,6 +361,16 @@ test.group('db:backup inside a booted AdonisJS + Lucid app', (group) => {
     const prune = await ace.exec('db:backup', ['prune'])
     prune.assertSucceeded()
     assert.lengthOf(backup.list(), 7)
+    // A bundle that fails verification is kept for inspection, not reported as a failed removal.
+    const invalid = backup.list().at(-1)!
+    chmodSync(join(invalid.path, 'db.sqlite'), 0o600)
+    appendFileSync(join(invalid.path, 'db.sqlite'), 'tampered')
+    const invalidPrune = await ace.exec('db:backup', ['prune'])
+    invalidPrune.assertFailed()
+    invalidPrune.assertLogMatches(
+      new RegExp(`kept invalid bundle ${invalid.name}: verification failed: `)
+    )
+    assert.isTrue(existsSync(invalid.path))
   }).timeout(30_000)
 })
 
@@ -746,7 +757,7 @@ test('prune reports observed removals and earlier failures when archive sync fai
       command.assertLogMatches(/db:backup prune failed: final archive sync failed/)
       command.assertLogMatches(new RegExp(`Observed removed bundle: ${oldest.name}`))
       command.assertLogMatches(new RegExp(`Observed removed unfinished bundle: ${abandoned}`))
-      command.assertLogMatches(new RegExp(`could not prune ${interrupted}: Error: remove failed`))
+      command.assertLogMatches(new RegExp(`could not remove ${interrupted}: Error: remove failed`))
       command.assertLogMatches(/Archive sync failed. Removal durability is unconfirmed./)
       assert.isFalse(existsSync(oldest.path))
       assert.isTrue(existsSync(newest.path))
