@@ -131,8 +131,10 @@ the intended recovery point using trusted records.
 When authenticity is configured, `verify` and `restore-prepare` reject missing or invalid signatures
 with `E_BACKUP_INVALID`. Restore preparation checks the signature before copying to the target.
 The signed manifest also records its bundle name, and each of these operations rejects a manifest
-that names a different folder. A signed bundle copied under a newer name therefore cannot become
-the default selection for `verify` or `restore-prepare`, or count toward `keep`. A signed
+that names a different folder. A signed bundle copied under a newer name still wins default
+selection by name, so `verify` and `restore-prepare` without `--bundle` fail on it with
+`E_BACKUP_INVALID` and do not fall back to an older bundle. Pass `--bundle` to select the
+intended recovery point. Prune does not count such a copy toward `keep`. A signed
 manifest from an earlier release has no name; it is accepted only when its `createdAt` equals its
 folder name's timestamp. Such a bundle created while the clock was behind the newest name fails.
 Recover it through an archive configuration without authenticity, using trusted records.

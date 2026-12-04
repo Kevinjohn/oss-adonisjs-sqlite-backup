@@ -4,8 +4,10 @@
 
 - Signed manifests record their bundle name. With `authenticity` configured, `verify`, `prune`,
   `pruneCooperatively` and `restore-prepare` reject a bundle whose manifest is not bound to its
-  folder name with `E_BACKUP_INVALID`, so a signed bundle copied under a newer name can no longer
-  count as the newest recovery point or push genuine bundles out of `keep`. A signed manifest
+  folder name with `E_BACKUP_INVALID`. A signed bundle copied under a newer name is still the
+  default selection, but `verify` and `restore-prepare` now fail on it instead of using it (pass
+  `--bundle` to select the intended recovery point), and prune no longer counts it toward `keep`
+  or removes genuine bundles in its place. A signed manifest
   written before this release, which has no name, is accepted only when its `createdAt` equals
   its folder name's timestamp. A bundle whose name was moved ahead of a stepped-back clock fails;
   recover it through an archive configuration without authenticity, using trusted records.
