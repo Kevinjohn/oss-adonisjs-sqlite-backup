@@ -145,7 +145,7 @@ the previous trusted public key to verify and restore bundles created with that 
 It runs migrations without making a bundle for an in-memory database or a database with no tables.
 Otherwise it writes a verified bundle to the `pre-migration` subdirectory of the configured backup
 directory, or to `<database>.backups` beside the database when no directory is configured. When the
-migrations table already exists and Lucid reports no pending migration, it skips that bundle and
+migrations table already exists and Lucid lists at least one migration and none pending, it skips that bundle and
 logs `No pending migrations; pre-upgrade backup skipped`. It uses
 the same `lockTimeoutMs` and `requireWal` settings as `db:backup create`. With
 [archive authentication](#authenticating-off-host-backups) enabled, it also applies that policy.

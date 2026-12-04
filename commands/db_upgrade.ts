@@ -15,7 +15,7 @@ import { preMigrationBackupDirectory } from '../src/upgrade.ts'
 
 /**
  * `node ace db:upgrade`: a verified pre-migration backup bundle, then the pending migrations. The
- * copy is skipped when the migrations table exists and Lucid reports nothing pending, so each
+ * copy is skipped when the migrations table exists and Lucid lists migrations, none pending, so each
  * upgrade with pending migrations keeps one bundle; nothing removes those bundles automatically.
  * A failure is reported as one `Upgrade failed:` line, followed by any backup cleanup diagnostics
  * recorded on it; `error` and the exit code are left for a calling command.
@@ -81,8 +81,8 @@ export default class DbUpgrade extends BaseCommand {
   }
 
   /**
-   * Writes the pre-migration bundle, unless the migrations table exists and Lucid lists nothing
-   * pending. The source, the backup config and the layout are checked either way.
+   * Writes the pre-migration bundle, unless the migrations table exists and Lucid lists
+   * migrations, none pending. The source, the backup config and the layout are checked either way.
    *
    * @throws AggregateError propagated by pre-migration bundle creation.
    */
@@ -103,7 +103,8 @@ export default class DbUpgrade extends BaseCommand {
     const listed = journaled
       ? await new MigrationRunner(db, this.app, { direction: 'up' }).getList()
       : undefined
-    if (listed && !listed.some((migration) => migration.status === 'pending')) {
+    // An empty list may still change the schema: with an empty journal Lucid loads a schema dump.
+    if (listed?.length && !listed.some((migration) => migration.status === 'pending')) {
       this.logger.log('No pending migrations; pre-upgrade backup skipped')
       return
     }

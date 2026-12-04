@@ -232,6 +232,31 @@ test.group('db:upgrade', (group) => {
     assert.include(booted.logs(), 'Already up to date')
   })
 
+  test('backs up before an empty journal lets Lucid load a schema dump', async ({ assert }) => {
+    const seed = openDatabase(join(root, 'live.db'))
+    try {
+      seed.exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+      seed.exec(
+        'CREATE TABLE adonis_schema (id INTEGER PRIMARY KEY, name VARCHAR, batch INTEGER, migration_time DATETIME)'
+      )
+    } finally {
+      seed.close()
+    }
+    mkdirSync(join(root, 'database', 'migrations'), { recursive: true })
+    mkdirSync(join(root, 'database', 'schema'))
+    writeFileSync(
+      join(root, 'database', 'schema', 'sqlite-schema.sql'),
+      'CREATE TABLE heroes (id INTEGER PRIMARY KEY);\n'
+    )
+    const booted = await bootApp(root, { backups: join(root, 'backups') })
+    app = booted.app
+    // Loading the dump needs the sqlite3 CLI, so the outcome of the upgrade itself is not asserted.
+    await booted.upgrade()
+    const bundle = verifyBundle(join(root, 'backups', 'pre-migration'))
+    assert.deepEqual(tables(join(bundle.path, 'db.sqlite')), ['villains', 'adonis_schema'])
+    assert.notInclude(booted.logs(), 'pre-upgrade backup skipped')
+  })
+
   test('signs the pre-migration bundle with the configured key', async ({ assert }) => {
     const { privateKey: signingKey, publicKey: verificationKey } = generateKeyPairSync('ed25519')
     const db = openDatabase(join(root, 'live.db'))

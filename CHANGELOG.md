@@ -3,7 +3,7 @@
 ## Unreleased
 
 - `db:upgrade` skips the pre-migration backup bundle when the migrations table already exists and
-  Lucid reports no pending migration, logging `No pending migrations; pre-upgrade backup skipped`.
+  Lucid lists at least one migration and none pending, logging `No pending migrations; pre-upgrade backup skipped`.
   Each upgrade with pending migrations still writes one bundle first.
 - `db:upgrade` refuses a primary connection without a string `filename` as not file-backed,
   instead of failing with a `TypeError`. It also validates `config/backup.ts` as `defineConfig`
