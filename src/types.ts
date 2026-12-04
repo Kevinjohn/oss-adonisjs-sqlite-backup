@@ -31,6 +31,11 @@ export interface DirectoryLock {
   /**
    * Release the directory lock after the protected operation finishes.
    *
+   * When `ROLLBACK` fails and leaves the transaction open, and closing the handle also fails,
+   * this throws and the lock stays held: call `release()` again. A lock that `create` or `prune`
+   * dropped after such a failure is freed when its handle is garbage-collected or the process
+   * exits; until then the directory stays locked and acquisition fails with `E_BACKUP_LOCKED`.
+   *
    * @example
    * ```ts
    * lock.release()
