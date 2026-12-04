@@ -257,6 +257,32 @@ test.group('db:upgrade', (group) => {
     assert.notInclude(booted.logs(), 'pre-upgrade backup skipped')
   })
 
+  test('backs up and migrates when Lucid cannot list the migrations table', async ({ assert }) => {
+    const seed = openDatabase(join(root, 'live.db'))
+    try {
+      seed.exec('CREATE TABLE villains (id INTEGER PRIMARY KEY)')
+      // No migration_time column: listing fails, while migrating reads only name and batch.
+      seed.exec('CREATE TABLE adonis_schema (id INTEGER PRIMARY KEY, name VARCHAR, batch INTEGER)')
+      seed.exec("INSERT INTO adonis_schema (name, batch) VALUES ('known migration', 1)")
+      seed.exec('CREATE TABLE adonis_schema_versions (version INTEGER PRIMARY KEY)')
+      seed.exec('INSERT INTO adonis_schema_versions (version) VALUES (2)')
+    } finally {
+      seed.close()
+    }
+    writeMigration(
+      root,
+      '001_heroes',
+      "this.schema.createTable('heroes', (t) => t.increments('id'))"
+    )
+    const booted = await bootApp(root, { backups: join(root, 'backups') })
+    app = booted.app
+    const command = await booted.upgrade()
+    command.assertSucceeded()
+    const bundle = verifyBundle(join(root, 'backups', 'pre-migration'))
+    assert.notInclude(tables(join(bundle.path, 'db.sqlite')), 'heroes')
+    assert.include(tables(booted.live), 'heroes')
+  })
+
   test('signs the pre-migration bundle with the configured key', async ({ assert }) => {
     const { privateKey: signingKey, publicKey: verificationKey } = generateKeyPairSync('ed25519')
     const db = openDatabase(join(root, 'live.db'))

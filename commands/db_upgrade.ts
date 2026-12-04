@@ -100,8 +100,11 @@ export default class DbUpgrade extends BaseCommand {
     const journaled = await db
       .connection(db.primaryConnectionName)
       .schema.hasTable(migrationsTable ?? 'adonis_schema')
+    // A journal Lucid cannot list, such as one without a column it reads, is backed up as before.
     const listed = journaled
-      ? await new MigrationRunner(db, this.app, { direction: 'up' }).getList()
+      ? await new MigrationRunner(db, this.app, { direction: 'up' })
+          .getList()
+          .catch(() => undefined)
       : undefined
     // An empty list may still change the schema: with an empty journal Lucid loads a schema dump.
     if (listed?.length && !listed.some((migration) => migration.status === 'pending')) {
