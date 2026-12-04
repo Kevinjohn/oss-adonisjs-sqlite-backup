@@ -162,6 +162,8 @@ export class BackupArchive {
    * keep the returned lock referenced until release.
    * A holder on the same event loop causes an immediate `E_BACKUP_LOCKED` error, even with
    * a positive timeout.
+   * If `release()` throws after rollback and close both fail, the lock can still be held; call
+   * `release()` again.
    *
    * @example
    * ```ts

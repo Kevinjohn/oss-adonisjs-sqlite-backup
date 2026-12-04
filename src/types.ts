@@ -32,6 +32,11 @@ export interface DirectoryLock {
   /**
    * Release the directory lock after the protected operation finishes.
    *
+   * When `ROLLBACK` fails and leaves the transaction open, and closing the handle also fails,
+   * this throws and the lock stays held: call `release()` again. A lock that `create` or `prune`
+   * dropped after such a failure is freed when its handle is garbage-collected or the process
+   * exits; until then the directory stays locked and acquisition fails with `E_BACKUP_LOCKED`.
+   *
    * @example
    * ```ts
    * lock.release()
@@ -44,6 +49,15 @@ export interface DirectoryLock {
 /**
  * Trusted Ed25519 keys supplied by the host. A public key alone enables verification and
  * refuses bundle creation.
+ *
+ * Retention trusts this one `verificationKey`. After authenticity is enabled or the key is
+ * rotated, unsigned bundles and bundles signed with the previous key fail verification: prune
+ * leaves them in place, reports them in `failed` on every run and never counts them toward
+ * `keep`, and Ace `db:backup prune` exits 1 until they are moved to a separate private archive.
+ * `new BackupArchive(dir, { authenticity: { verificationKey: previousKey } })` verifies,
+ * restores and prunes the bundles signed with that previous key; open the archive without
+ * `authenticity` for trusted unsigned copies. A verification failure never makes a bundle
+ * eligible for deletion.
  *
  * @example
  * ```ts
@@ -69,11 +83,20 @@ export interface BackupConfigInput {
   directory?: string
   /** Verified bundles kept by `prune` (the `--keep` flag overrides it). Default 7. */
   keep?: number
-  /** Directory-lock wait before `E_BACKUP_LOCKED`: integer milliseconds 0–2,147,483,647. Default 0. */
+  /**
+   * Directory-lock wait before `E_BACKUP_LOCKED`: integer milliseconds 0–2,147,483,647. Default 0.
+   * Create, `db:upgrade` and `pruneCooperatively` poll for any holder without blocking the event
+   * loop. Synchronous `prune` and Ace `db:backup prune` block the thread while a holder outside
+   * this event loop, such as another process, keeps the lock, and fail at once with
+   * `E_BACKUP_LOCKED` when an operation on this event loop holds it.
+   */
   lockTimeoutMs?: number
   /** Refuse non-WAL sources instead of warning. Default false. */
   requireWal?: boolean
-  /** Sign new manifests and require authentication when checking bundles. */
+  /**
+   * Sign new manifests and require authentication when checking bundles. Retention trusts one
+   * key: see `ArchiveAuthenticity` for bundles that are unsigned or signed with a previous key.
+   */
   authenticity?: ArchiveAuthenticity
 }
 

@@ -147,6 +147,30 @@ For recovery from a prior unsigned bundle, assess its provenance and use a separ
 configuration without authenticity only for a trusted copy. When rotating the signing key, retain
 the previous trusted public key to verify and restore bundles created with that key.
 
+Retention trusts only the configured `verificationKey`. After you enable authenticity or rotate
+the key, unsigned bundles and bundles signed with the previous key fail verification. Prune leaves
+them in place and reports them in `failed`, so `node ace db:backup prune` exits 1 on every run
+while they remain. Move those bundle directories, keeping their names, to a separate private
+archive and open it with the key that signed them:
+
+```ts
+import { createPublicKey } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { BackupArchive } from '@kevinjohn/adonisjs-sqlite-backup'
+
+const previous = new BackupArchive('/srv/backups/previous-key', {
+  authenticity: {
+    verificationKey: createPublicKey(readFileSync('/etc/backup/previous-public.pem')),
+  },
+})
+previous.prepareDirectory() // then move the bundle directories in
+previous.verify()
+previous.prune({ keep: 3 })
+```
+
+Use an archive without `authenticity` for trusted unsigned copies. A bundle that fails
+verification is never eligible for deletion.
+
 ## Upgrading a database
 
 `db:upgrade` uses Lucid's primary `better-sqlite3` connection and its configured migration table.

@@ -203,6 +203,15 @@ export class SqliteBackup {
    * `db:upgrade` pre-migration directory; it works while backups are disabled. A directory that
    * contains the live database is refused.
    *
+   * The configured `lockTimeoutMs` is SQLite's busy timeout here: a holder outside this event
+   * loop, such as another process, blocks this thread for up to that long, and a holder on this
+   * event loop makes prune fail at once with `E_BACKUP_LOCKED`. `pruneCooperatively` waits for
+   * either holder without blocking the event loop.
+   *
+   * With `authenticity`, unsigned bundles and bundles signed with a previous key stay in `failed`
+   * on every run and make Ace `db:backup prune` exit 1. Move them to a separate private archive,
+   * as described on `ArchiveAuthenticity`; prune never deletes a bundle that fails verification.
+   *
    * @example
    * ```ts
    * const result = backup.prune({ keep: 7 })
