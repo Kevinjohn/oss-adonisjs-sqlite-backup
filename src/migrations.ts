@@ -28,21 +28,18 @@ export function assertMigrations(
   const database = openDatabase(path, { fileMustExist: true, readonly: true })
   try {
     const table = `main."${expected.table.replaceAll('"', '""')}"`
-    let matches = false
-    if (hasMigrationTable(database, expected.table)) {
-      const { count } = database.prepare(`SELECT count(*) AS count FROM ${table}`).get() as {
-        count: number
-      }
-      // Preserve the create-side ordering, including custom journals with tied IDs. Fetch only
-      // the final row, not the complete journal; the query still validates the id column when empty.
-      const last = database
-        .prepare(`SELECT * FROM ${table} ORDER BY id LIMIT 1 OFFSET ?`)
-        .get(Math.max(0, count - 1)) as { name?: unknown } | undefined
-      matches = count === expected.count && (last?.name ?? null) === expected.last
+    const mismatch = () =>
+      new E_BACKUP_INVALID(`migration journal ${expected.table} does not match manifest`)
+    if (!hasMigrationTable(database, expected.table)) throw mismatch()
+    const { count } = database.prepare(`SELECT count(*) AS count FROM ${table}`).get() as {
+      count: number
     }
-    if (!matches) {
-      throw new E_BACKUP_INVALID(`migration journal ${expected.table} does not match manifest`)
-    }
+    // Preserve the create-side ordering, including custom journals with tied IDs. Fetch only
+    // the final row, not the complete journal; the query still validates the id column when empty.
+    const last = database
+      .prepare(`SELECT * FROM ${table} ORDER BY id LIMIT 1 OFFSET ?`)
+      .get(Math.max(0, count - 1)) as { name?: unknown } | undefined
+    if (count !== expected.count || (last?.name ?? null) !== expected.last) throw mismatch()
   } catch (cause) {
     if (cause instanceof E_BACKUP_INVALID) throw cause
     throw new E_BACKUP_INVALID(`migration journal ${expected.table} cannot be read`, { cause })

@@ -8,7 +8,7 @@ import { InvalidArgumentsException } from '@adonisjs/core/exceptions'
 import { resolveFilesystemPath } from './paths.ts'
 import { E_BACKUP_PRUNE_FAILURE } from './errors.ts'
 import { syncPath } from './fs.ts'
-import { BackupFailureRegistry } from './failure_details.ts'
+import { BackupFailureDetailsStore } from './failure_details.ts'
 import { InternalHooks } from './internal_hooks.ts'
 import { acquireLock, waitForArchiveLock } from './lock.ts'
 import { READY } from './names.ts'
@@ -31,7 +31,7 @@ function removeBundleEntry(work: () => void, name: string, result: PruneResult):
 
 function withPruneProgress(error: unknown, progress: PruneProgress): Error {
   const failure = isNativeError(error) ? error : new E_BACKUP_PRUNE_FAILURE({ cause: error })
-  return BackupFailureRegistry.withPruneProgress(failure, progress)
+  return BackupFailureDetailsStore.withPruneProgress(failure, progress)
 }
 
 export function pruneKeepProblem(keep: number): string | undefined {
@@ -169,9 +169,13 @@ function* pruneLockedArchive(
   if (!failure) return result
 
   const error = cleanupErrors.length
-    ? BackupFailureRegistry.combine([failure.error, ...cleanupErrors], 'prune and cleanup failed', {
-        resourceCleanupErrors: cleanupErrors,
-      })
+    ? BackupFailureDetailsStore.combine(
+        [failure.error, ...cleanupErrors],
+        'prune and cleanup failed',
+        {
+          resourceCleanupErrors: cleanupErrors,
+        }
+      )
     : failure.error
   throw archive.mutation.phase === 'needs_sync'
     ? withPruneProgress(error, { ...result, archiveSyncFailed })
