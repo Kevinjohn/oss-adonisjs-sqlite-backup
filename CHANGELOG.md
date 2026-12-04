@@ -2,6 +2,60 @@
 
 ## Unreleased
 
+- Signed manifests record their bundle name. With `authenticity` configured, `verify`, `prune`,
+  `pruneCooperatively` and `restore-prepare` reject a bundle whose manifest is not bound to its
+  folder name with `E_BACKUP_INVALID`. A signed bundle copied under a newer name is still the
+  default selection, but `verify` and `restore-prepare` now fail on it instead of using it (pass
+  `--bundle` to select the intended recovery point), and prune no longer counts it toward `keep`
+  or removes genuine bundles in its place. A signed manifest
+  written before this release, which has no name, is accepted only when its `createdAt` equals
+  its folder name's timestamp. A bundle whose name was moved ahead of a stepped-back clock fails;
+  recover it through an archive configuration without authenticity, using trusted records.
+
+- `OperatorDatabase.run()` no longer waits forever when its callback returns or throws with a Lucid
+  transaction still open. Teardown rolls the transaction back by closing the handle and reports
+  `RuntimeException` (`Operator callback left a transaction open; it was rolled back`) after any
+  callback error. A transaction begun on the native handle and left open is reported the same way
+  instead of being rolled back silently.
+
+- `OperatorDatabase.run()` now throws `errors.E_BACKUP_OPERATOR_CLEANUP`, naming the primary
+  connection and `write`, instead of `RuntimeException` when the primary handle stays open after
+  its pool cleanup completes. Host commands that match the documented code now see this failure.
+- `OperatorDatabase.run()` consumes the `databasePath(true)` confirmation once it holds the
+  exclusive lock. A second `run()` on the same instance now throws `InvalidArgumentsException`
+  until `databasePath(true)` succeeds again. A run that fails before the lock keeps it for a retry.
+
+- Export the `SqliteBackupFake` and `SqliteBackupOverrides` types from
+  `@kevinjohn/adonisjs-sqlite-backup/types` and the package root as well as from `./testing`.
+  They are now defined once in `src/types.ts`.
+- Add `sqliteBackupFakes(app)` to `@kevinjohn/adonisjs-sqlite-backup/testing`. Its `restore()`
+  removes the application's active test fake even when a test lost its scope, so an each-test
+  teardown (`group.each.teardown`) can stop later tests from inheriting the overrides. A scope from
+  before that call no longer removes a newer fake. Its `SqliteBackupFakeManager` type is exported
+  from `./testing`, `./types` and the package root.
+
+- `db:backup prune` accepts `--directory`, and `SqliteBackup.prune()` / `pruneCooperatively()`
+  accept `{ directory }`, so an operator can bound the `db:upgrade` pre-migration bundles
+  (`pre-migration` or `<database>.backups`), including while configured backups are disabled. The
+  private-root check, bundle-name filter and live-database refusal still apply. `db:backup create`
+  still refuses `--directory`.
+
+- `db:upgrade` skips the pre-migration backup bundle when the migrations table already exists and
+  Lucid lists at least one migration and none pending, logging `No pending migrations; pre-upgrade backup skipped`.
+  Each upgrade with pending migrations still writes one bundle first.
+- `db:upgrade` refuses a primary connection without a string `filename` as not file-backed,
+  instead of failing with a `TypeError`. It also validates `config/backup.ts` as `defineConfig`
+  does before writing the pre-migration bundle, so a config written without `defineConfig` (for
+  example `keep: 0`) is refused before any directory is created or migration runs.
+- `db:upgrade` reports a failed pre-migration bundle with several failures as
+  `Upgrade failed: <primary failure>` followed by the recorded cleanup lines that `db:backup`
+  prints (`backup temp cleanup failed: …`, `backup native cleanup failed: …`), instead of
+  `Upgrade failed: AggregateError: …`. `error` and the exit code are unchanged.
+- `db:backup prune` warns `kept invalid bundle <name>: <reason>` for a bundle that failed
+  verification and was left in place, and `could not remove <name>: <reason>` for a failed
+  removal, instead of `could not prune` for both. The `--keep` help, `keep` TSDoc and config stub
+  now say verified bundles. `PruneResult.failed` is unchanged.
+
 - `new BackupArchive('')` now throws `InvalidArgumentsException` instead of using the current
   directory, so a disabled `backup.directory` can no longer make `prepareDirectory()` restrict the
   application root to 0700. Pass `'.'` to use the current directory.

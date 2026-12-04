@@ -1,12 +1,7 @@
 import { RuntimeException } from '@adonisjs/core/exceptions'
-import { SqliteBackupFakeScope, type SqliteBackupFake } from './backup_fake_scope.ts'
+import { SqliteBackupFakeScope } from './backup_fake_scope.ts'
 import type { SqliteBackup } from './sqlite_backup.ts'
-
-/**
- * Partial override map applied to the bound `sqlite.backup` service during a test.
- * An undefined value delegates to the original service.
- */
-export type SqliteBackupOverrides = Partial<SqliteBackup>
+import type { SqliteBackupFake, SqliteBackupFakeManager, SqliteBackupOverrides } from './types.ts'
 
 type FakeState = { state: 'original' } | { state: 'overridden'; overrides: SqliteBackupOverrides }
 
@@ -14,7 +9,7 @@ type FakeState = { state: 'original' } | { state: 'overridden'; overrides: Sqlit
  * Per-application fake registry that wraps the `sqlite.backup` singleton in a proxy so
  * `services/main` and `app.container.make('sqlite.backup')` share active test overrides.
  */
-export class SqliteBackupFakes {
+export class SqliteBackupFakes implements SqliteBackupFakeManager {
   #state: FakeState = { state: 'original' }
 
   wrap(service: SqliteBackup): SqliteBackup {
@@ -38,9 +33,14 @@ export class SqliteBackupFakes {
       )
     }
 
-    this.#state = { state: 'overridden', overrides: { ...overrides } }
+    const installed: FakeState = { state: 'overridden', overrides: { ...overrides } }
+    this.#state = installed
     return new SqliteBackupFakeScope(() => {
-      this.#state = { state: 'original' }
+      if (this.#state === installed) this.restore()
     })
+  }
+
+  restore(): void {
+    this.#state = { state: 'original' }
   }
 }

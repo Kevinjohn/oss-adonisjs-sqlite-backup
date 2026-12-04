@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
 import { E_BACKUP_LOCKED, E_BACKUP_UNSAFE } from './errors.ts'
-import { BackupFailureRegistry } from './failure_details.ts'
+import { BackupFailureDetailsStore } from './failure_details.ts'
 import { InternalHooks } from './internal_hooks.ts'
 import { resolveFilesystemPath } from './paths.ts'
 import { LOCK_FILE } from './names.ts'
@@ -77,7 +77,7 @@ function acquireNativeLock(path: string, timeoutMs: number): NativeDatabase {
     try {
       handle.close()
     } catch (closeError) {
-      throw BackupFailureRegistry.combine(
+      throw BackupFailureDetailsStore.combine(
         [error, closeError],
         'lock acquisition and close failed',
         {
@@ -194,7 +194,7 @@ function acquireLockAttempt(
         if (!rollbackFailure) throw closeError
         const rollbackError = rollbackFailure.error
         const failures = [rollbackError, closeError] as const
-        throw BackupFailureRegistry.combine(failures, 'lock release failed', {
+        throw BackupFailureDetailsStore.combine(failures, 'lock release failed', {
           resourceCleanupErrors:
             rollbackError instanceof Error && !(rollbackError instanceof AggregateError)
               ? [closeError]

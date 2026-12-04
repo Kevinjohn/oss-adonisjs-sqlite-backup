@@ -287,6 +287,7 @@ test.group('host adoption contracts', (group) => {
       chmodSync(manifest, 0o600)
       writeFileSync(manifest, JSON.stringify({ ...data, migrations: replacement }))
       assert.equal(await readBackupErrorCode(() => verifyBundle(directory)), 'E_BACKUP_INVALID')
+      assert.throws(() => verifyBundle(directory), /does not match manifest/)
       assert.equal(
         await readBackupErrorCode(() =>
           prepareRestore({ directory, livePath: live, target: join(root, 'invalid.db') })
