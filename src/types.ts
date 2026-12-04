@@ -1,4 +1,5 @@
 import type { KeyObject } from 'node:crypto'
+import type { SqliteBackup } from './sqlite_backup.ts'
 
 /** The native driver operations this package uses. */
 export interface NativeDatabase {
@@ -171,4 +172,44 @@ export interface BackupFailureDetails {
   readonly cleanupError?: unknown
   readonly resourceCleanupErrors?: readonly unknown[]
   readonly pruneProgress?: PruneProgress
+}
+
+/**
+ * Partial override map applied to the bound `sqlite.backup` service during a test.
+ * An undefined value delegates to the original service.
+ */
+export type SqliteBackupOverrides = Partial<SqliteBackup>
+
+/**
+ * Active test fake scope for the `sqlite.backup` container service.
+ * Call `restore()` or bind with `using` to remove the active overrides.
+ */
+export interface SqliteBackupFake extends Disposable {
+  /**
+   * Remove the active overrides so the service calls its real methods again.
+   * Later calls on the same scope do nothing.
+   *
+   * @example
+   * ```ts
+   * fake.restore()
+   * ```
+   */
+  restore(): void
+}
+
+/**
+ * The application's `sqlite.backup` test fakes, as `sqliteBackupFakes(app)` resolves them.
+ */
+export interface SqliteBackupFakeManager {
+  /**
+   * Remove the active fake, whichever scope installed it, so the service calls its real methods
+   * again. Does nothing when no fake is active. A scope from before the call no longer removes a
+   * later fake.
+   *
+   * @example
+   * ```ts
+   * fakes.restore()
+   * ```
+   */
+  restore(): void
 }

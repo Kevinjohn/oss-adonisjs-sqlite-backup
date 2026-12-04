@@ -25,6 +25,15 @@
   exclusive lock. A second `run()` on the same instance now throws `InvalidArgumentsException`
   until `databasePath(true)` succeeds again. A run that fails before the lock keeps it for a retry.
 
+- Export the `SqliteBackupFake` and `SqliteBackupOverrides` types from
+  `@kevinjohn/adonisjs-sqlite-backup/types` and the package root as well as from `./testing`.
+  They are now defined once in `src/types.ts`.
+- Add `sqliteBackupFakes(app)` to `@kevinjohn/adonisjs-sqlite-backup/testing`. Its `restore()`
+  removes the application's active test fake even when a test lost its scope, so an each-test
+  teardown (`group.each.teardown`) can stop later tests from inheriting the overrides. A scope from
+  before that call no longer removes a newer fake. Its `SqliteBackupFakeManager` type is exported
+  from `./testing`, `./types` and the package root.
+
 ## 0.10.0 - 2026-12-02
 
 - Add opt-in `pruneCooperatively()` to the configured `SqliteBackup` service and standalone
