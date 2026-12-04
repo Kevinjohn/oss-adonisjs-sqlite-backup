@@ -14,7 +14,7 @@ import {
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { resolveArchiveAuthenticity, assertManifestSignature } from './authenticity.ts'
-import { BackupFailureRegistry } from './failure_details.ts'
+import { BackupFailureDetailsStore } from './failure_details.ts'
 import { assertDirectory } from './directory.ts'
 import { assertMigrations, readMigrationRows } from './migrations.ts'
 import { readDatabaseIntegrityProblem } from './checks.ts'
@@ -570,7 +570,7 @@ export async function createBundle(
   } else if (resourceCleanupErrors.length > 1) {
     message = 'native resource cleanup failed'
   }
-  throw BackupFailureRegistry.combine([primary, ...errors], message, {
+  throw BackupFailureDetailsStore.combine([primary, ...errors], message, {
     ...(bundleCleanupFailure ? { cleanupError: bundleCleanupFailure.error } : {}),
     ...(resourceCleanupErrors.length &&
     (creation.phase === 'failed' || resourceCleanupErrors.length > 1)

@@ -111,9 +111,9 @@ the error. The package freezes the snapshot and its diagnostic collections.
 
 | Field                   | When present                                                                                                                    |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `primaryFailure.error`  | First thrown value in a compound failure recorded by the backup failure registry. It is also the aggregate's `cause`.           |
+| `primaryFailure.error`  | First thrown value in a compound failure recorded by the backup failure details store. It is also the aggregate's `cause`.      |
 | `cleanupError`          | A filesystem cleanup failure for an owned bundle or staged restore file.                                                        |
-| `resourceCleanupErrors` | Native resource cleanup failures recorded by the backup failure registry, in observation order.                                 |
+| `resourceCleanupErrors` | Native resource cleanup failures recorded by the backup failure details store, in observation order.                            |
 | `pruneProgress`         | Observed `removed`, `abandoned` and per-item `failed` results. `archiveSyncFailed` indicates that the final archive sync threw. |
 
 Both new v0.9.0 codes are part of `BACKUP_ERROR_CODES` and `BackupErrorCode`.
@@ -123,7 +123,7 @@ and pending pool roles in its message. When the operator has multiple failures, 
 the native `AggregateError.errors` array for the failures in observation order.
 
 [Package exports](../index.ts), [error classes](../src/errors.ts), [diagnostic types](../src/types.ts),
-[diagnostic registry](../src/failure_details.ts), [prune](../src/prune.ts) and [operator teardown](../src/operator.ts).
+[failure details store](../src/failure_details.ts), [prune](../src/prune.ts) and [operator teardown](../src/operator.ts).
 
 ## Operator limits
 

@@ -2,7 +2,7 @@ import type { BackupFailureDetails, PruneProgress } from './types.ts'
 
 type CleanupDetails = Pick<BackupFailureDetails, 'cleanupError' | 'resourceCleanupErrors'>
 
-export class BackupFailureRegistry {
+export class BackupFailureDetailsStore {
   static readonly #details = new WeakMap<object, BackupFailureDetails>()
 
   static get(error: unknown): BackupFailureDetails | undefined {
