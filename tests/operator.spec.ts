@@ -461,6 +461,35 @@ test.group('OperatorDatabase.run', (group) => {
     }
   })
 
+  test('waits for a lent handle still in use outside a transaction and keeps its write', async ({
+    assert,
+  }) => {
+    const live = join(root, 'live.db')
+    const seed = openDatabase(live)
+    seed.exec('CREATE TABLE heroes (name TEXT)')
+    seed.close()
+    const db = lucid(live)
+    const knex = db.connection().getWriteClient().client as unknown as {
+      pool: { release(handle: unknown): boolean }
+      acquireConnection(): Promise<ReturnType<typeof openDatabase>>
+    }
+    let released!: Promise<boolean>
+    const result = await confirmedOperator(db).run(async () => {
+      const loan = knex.pool
+      const lent = await knex.acquireConnection()
+      lent.prepare("INSERT INTO heroes VALUES ('committed')").run()
+      released = new Promise((resolve) => {
+        setTimeout(() => resolve(loan.release(lent)), 20)
+      })
+      return 'ok'
+    })
+    assert.isTrue(await released)
+    assert.equal(result, 'ok')
+    const reopened = openDatabase(live)
+    assert.deepEqual(reopened.prepare('SELECT name FROM heroes').all(), [{ name: 'committed' }])
+    reopened.close()
+  }).timeout(2000)
+
   test('restores an inherited Knex destroy and keeps the work error', async ({ assert }) => {
     const live = join(root, 'live.db')
     openDatabase(live).close()
