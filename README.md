@@ -34,7 +34,9 @@ verified file so you switch over only when ready.
 
 ## Install
 
-To install v0.10.0, use the commands below. This release requires Node.js 24+, AdonisJS 7, Lucid 22, `better-sqlite3` 13 and `@adonisjs/assembler` (dev
+To install the latest pre-release, v0.10.0, use the commands below. These commands install that
+release; changes listed under `Unreleased` in the main branch's changelog are not included. It
+requires Node.js 24+, AdonisJS 7, Lucid 22, `better-sqlite3` 13 and `@adonisjs/assembler` (dev
 dependency for configure) on Linux/macOS (Windows is not supported)
 ([0.10.0 release notes](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/tag/v0.10.0)):
 
