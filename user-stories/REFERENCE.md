@@ -31,10 +31,10 @@ The package exposes commands and APIs, not a graphical application workflow. `re
 | Prepare restore        | [SqliteBackup.prepareRestore](../src/sqlite_backup.ts), [BackupArchive.prepareRestore](../src/backup_archive.ts)                           | [prepareRestore](../src/restore.ts), [path resolution](../src/paths.ts)                   |
 | Upgrade                | [DbUpgrade.run](../commands/db_upgrade.ts)                                                                                                 | [preMigrationBackupDirectory](../src/upgrade.ts), [createBundle](../src/bundles.ts)       |
 | Operator preconditions | [package index](../index.ts)                                                                                                               | [OperatorDatabase](../src/operator.ts)                                                    |
-| Test service overrides | [fakeSqliteBackup](../src/testing/main.ts), [provider](../providers/sqlite_backup_provider.ts)                                             | [Proxy registry](../src/backup_fakes.ts), [disposable scope](../src/backup_fake_scope.ts) |
+| Test service overrides | [fakeSqliteBackup and sqliteBackupFakes](../src/testing/main.ts), [provider](../providers/sqlite_backup_provider.ts)                       | [Proxy registry](../src/backup_fakes.ts), [disposable scope](../src/backup_fake_scope.ts) |
 | Prune                  | [SqliteBackup.prune](../src/sqlite_backup.ts), [BackupArchive.prune](../src/backup_archive.ts)                                             | [synchronous and cooperative drivers](../src/prune.ts)                                    |
 
-Standalone exports are in [the package index](../index.ts). The package root and `/types` expose `NativeDatabase`, `DirectoryLock` and `BackupErrorCode` from [the shared types module](../src/types.ts). The [error module](../src/errors.ts) lists the recognised codes used by Ace. The [README](../README.md) is the user-facing contract for limitations, error codes and the fact that restore is preparation only.
+Standalone exports are in [the package index](../index.ts). The package root and `/types` expose `NativeDatabase`, `DirectoryLock`, `BackupErrorCode`, `SqliteBackupFake`, `SqliteBackupOverrides` and `SqliteBackupFakeManager` from [the shared types module](../src/types.ts). The [error module](../src/errors.ts) lists the recognised codes used by Ace. The [README](../README.md) is the user-facing contract for limitations, error codes and the fact that restore is preparation only.
 
 ## Archive authentication
 
