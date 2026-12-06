@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-06
+
 - Signed manifests record their bundle name. With `authenticity` configured, `verify`, `prune`,
   `pruneCooperatively` and `restore-prepare` reject a bundle whose manifest is not bound to its
   folder name with `E_BACKUP_INVALID`. A signed bundle copied under a newer name is still the
