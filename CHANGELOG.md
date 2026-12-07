@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.11.1 - 2026-12-07
+
+- Add optional TypeScript peer support for TypeScript 5.9 and 6.
+- Align the development tool versions and standardize formatting and command compilation scripts.
+- No runtime API changes.
 
 ## 0.11.0 - 2026-12-06
 
