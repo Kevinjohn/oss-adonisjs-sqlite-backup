@@ -43,7 +43,7 @@
     "test:consumer": "node --import=@poppinss/ts-exec --enable-source-maps bin/test_consumer.ts",
     "check:changed": "node --import=@poppinss/ts-exec --enable-source-maps bin/check_changed.ts",
     "precompile": "pnpm lint",
-    "compile": "tsdown && tsc --emitDeclarationOnly --declaration && adonis-kit index build/commands",
+    "compile": "tsdown && tsc --emitDeclarationOnly --declaration && adonis-kit index build/commands && cp commands/main.d.ts build/commands/main.d.ts",
     "build": "pnpm compile",
     "docs:check": "node --import=@poppinss/ts-exec --enable-source-maps bin/docs_check.ts",
     "docs:api": "typedoc",
