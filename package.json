@@ -40,6 +40,7 @@
     "pretest": "pnpm lint",
     "test": "c8 pnpm quick:test",
     "test:built-exports": "TEST_BUILT_EXPORTS=1 pnpm quick:test --files=package_exports.spec.ts --files=package_files.spec.ts",
+    "test:consumer": "node --import=@poppinss/ts-exec --enable-source-maps bin/test_consumer.ts",
     "check:changed": "node --import=@poppinss/ts-exec --enable-source-maps bin/check_changed.ts",
     "precompile": "pnpm lint",
     "compile": "tsdown && tsc --emitDeclarationOnly --declaration && adonis-kit index build/commands",

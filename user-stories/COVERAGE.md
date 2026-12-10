@@ -20,6 +20,6 @@ Ace rejects an unknown `operation` argument and a flag used with the wrong opera
 
 The list, verify, restore preparation and prune stories cover the corresponding standalone archive methods alongside the Ace and configured service entries.
 
-The [package exports](../index.ts) expose the archive, operator and configured backup classes, error classes and types. The [source map](REFERENCE.md) links their consuming operations. The [packed consumer fixture](../bin/packed_consumer_fixture.mjs) exercises package integration, and the [crash suite](../tests/crash.spec.ts) covers interrupted archive operations.
+The [package exports](../index.ts) expose the archive, operator and configured backup classes, error classes and types. The [source map](REFERENCE.md) links their consuming operations. The [packed consumer](../bin/test_consumer.ts) installs the archive at the peer floors and latest peers and exercises package integration through its [host fixture](../bin/packed_consumer_fixture.mjs), and the [crash suite](../tests/crash.spec.ts) covers interrupted archive operations.
 
 The configured source resolver and startup probe support setup and create (US-SETUP-01 and US-INT-01); `SqliteBackup.prepareDirectory()` and `BackupArchive.prepareDirectory()` prepare archive roots. Internal file syncing supports durability and the internal upgrade path resolver supports US-OP-06. Types, error classes and filesystem helpers are supporting interfaces, not separate user outcomes. The host owns scheduling and live cutover; neither is a package action.
