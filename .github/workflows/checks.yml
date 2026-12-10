@@ -35,8 +35,11 @@ jobs:
           disable_search: true
           fail_ci_if_error: false
       - run: pnpm build
-      - name: Exercise the installed package in a fresh host
+      - run: pnpm test:built-exports
+      # The consumers install the build checked above; the release gate does the same with its
+      # candidate archive.
+      - name: Install the packed package in consumers at the peer floors and latest peers
         run: |
           mkdir -p tmp
-          pnpm pack --out tmp/packed-consumer.tgz
-          node bin/packed_consumer.mjs tmp/packed-consumer.tgz
+          pnpm pack --out tmp/consumer.tgz
+          pnpm test:consumer --profile=all --package=tmp/consumer.tgz

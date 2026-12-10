@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add a documentation site and generated API reference, with source links that work in a fresh checkout.
+- Fix the `./commands` type declarations: `getCommand` now returns the command class instead of `any`, and the declarations compile with `skipLibCheck` off.
 
 ## 0.11.1 - 2026-12-07
 

@@ -14,15 +14,8 @@ import * as backupTypes from '@kevinjohn/adonisjs-sqlite-backup/types'
 import * as backupCommands from '@kevinjohn/adonisjs-sqlite-backup/commands'
 import BackupProvider from '@kevinjohn/adonisjs-sqlite-backup/sqlite_backup_provider'
 
+// The runtime probe resolves and imports every declared entry point.
 const require = createRequire(import.meta.url)
-for (const entry of ['.', './types', './commands', './sqlite_backup_provider', './services/main']) {
-  const path = require.resolve(
-    entry === '.'
-      ? '@kevinjohn/adonisjs-sqlite-backup'
-      : `@kevinjohn/adonisjs-sqlite-backup/${entry.slice(2)}`
-  )
-  assert(path.includes('/node_modules/'), `${entry} did not resolve from installed package`)
-}
 const packageDirectory = dirname(dirname(require.resolve('@kevinjohn/adonisjs-sqlite-backup')))
 assert.equal(existsSync(join(packageDirectory, 'DECISIONS.md')), false)
 

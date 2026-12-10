@@ -39,9 +39,11 @@
     "quick:test": "node --import=@poppinss/ts-exec --enable-source-maps bin/test.ts",
     "pretest": "pnpm lint",
     "test": "c8 pnpm quick:test",
+    "test:built-exports": "TEST_BUILT_EXPORTS=1 pnpm quick:test --files=package_exports.spec.ts --files=package_files.spec.ts",
+    "test:consumer": "node --import=@poppinss/ts-exec --enable-source-maps bin/test_consumer.ts",
     "check:changed": "node --import=@poppinss/ts-exec --enable-source-maps bin/check_changed.ts",
     "precompile": "pnpm lint",
-    "compile": "tsdown && tsc --emitDeclarationOnly --declaration && adonis-kit index build/commands",
+    "compile": "tsdown && tsc --emitDeclarationOnly --declaration && adonis-kit index build/commands && cp commands/main.d.ts build/commands/main.d.ts",
     "build": "pnpm compile",
     "docs:check": "node --import=@poppinss/ts-exec --enable-source-maps bin/docs_check.ts",
     "docs:api": "typedoc",
@@ -58,7 +60,8 @@
     "exclude": [
       "tests/**",
       "bin/**",
-      "src/types.ts"
+      "src/types.ts",
+      "commands/main.d.ts"
     ],
     "all": true,
     "include": [

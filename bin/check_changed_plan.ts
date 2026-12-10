@@ -48,6 +48,8 @@ const isDocsInput = (path: string) =>
   /^(docs|\.vitepress|patches|src|providers|services|commands|stubs)\//.test(path)
 
 const isSpec = (path: string) => /^tests\/.+\.spec\.ts$/.test(path)
+// These specs check the built package and register no tests without TEST_BUILT_EXPORTS=1.
+const isBuiltExportSpec = (path: string) => /^tests\/package_(exports|files)\.spec\.ts$/.test(path)
 const isTypeScript = (path: string) => /\.[cm]?tsx?$/.test(path)
 const isEslintIgnored = (path: string) => /^(stubs|examples|tmp)\//.test(path)
 const isLintable = (path: string) =>
@@ -71,10 +73,12 @@ export function planChangedChecks(
   const paths = changes.map((change) => change.path)
   const present = changes.filter((change) => !change.deleted).map((change) => change.path)
   const formattable = present.filter((path) => path !== 'pnpm-lock.yaml')
-  const specs = present.filter(isSpec)
-  const suite = specs.length < changes.length
+  const specs = present.filter((path) => isSpec(path) && !isBuiltExportSpec(path))
+  const builtSpecsChanged = paths.some(isBuiltExportSpec)
+  const suite = specs.length < changes.filter((change) => !isBuiltExportSpec(change.path)).length
   const docsChanged = paths.some(isDocsInput)
   const packageChanged = paths.some((path) => !isOutsidePackage(path))
+  const buildChecked = packageChanged || builtSpecsChanged
   const formatAll = paths.some((path) => formatterInputs.some((input) => input.test(path)))
 
   type CheckStepOptions = Omit<ChangedCheckStep, 'label'> & {
@@ -92,7 +96,11 @@ export function planChangedChecks(
       : buildCheckStep(label, options)
   const specsOnly = buildCheckStep('tests', {
     when: specs.length > 0,
-    skip: changes.length > 0 ? 'no test files changed' : 'no files changed',
+    skip: builtSpecsChanged
+      ? 'the changed specs run under built exports'
+      : changes.length > 0
+        ? 'no test files changed'
+        : 'no files changed',
     command: ['pnpm', 'quick:test', ...specs.map((path) => `--files=${path}`)],
     countsTests: true,
     requiresTests: true,
@@ -153,9 +161,16 @@ export function planChangedChecks(
             },
           ]),
     buildSuiteStep('build', {
-      when: packageChanged,
+      when: buildChecked,
       skip: 'no package source changed',
       command: ['pnpm', 'build'],
+    }),
+    buildSuiteStep('built exports', {
+      when: buildChecked,
+      skip: 'no package source changed',
+      command: ['pnpm', 'test:built-exports'],
+      countsTests: true,
+      requiresTests: true,
     }),
   ]
 }
