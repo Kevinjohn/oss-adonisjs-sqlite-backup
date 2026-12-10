@@ -3,6 +3,9 @@ allowBuilds:
   better-sqlite3: true
   esbuild: true
 
+patchedDependencies:
+  typedoc@0.28.20: patches/typedoc@0.28.20.patch
+
 overrides:
   # Temporary paired override until test-exclude > 8.0.0 adopts glob 15 + minimatch 11 (Kevinjohn/capacitylens#2795).
   # glob@13 inspects Minimatch#set with `instanceof RegExp` (broken under minimatch@11), so
