@@ -1,11 +1,14 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from '@japa/runner'
 import {
+  acquireLock,
   ConsumerUsageError,
   listPackageDiagnostics,
   parseConsumerOptions,
+  releaseLock,
   resolveTemporaryParent,
   runCommand,
   resolveLatestVersion,
@@ -118,4 +121,35 @@ test('only diagnostics inside the package count', ({ assert }) => {
     'node_modules/.pnpm/pkg/node_modules/@kevinjohn/adonisjs-sqlite-backup/build/commands/main.d.ts(1,27): error TS2305: y',
     'node_modules/@kevinjohn/adonisjs-sqlite-backup/build/index.d.ts(2,1): error TS2307: w',
   ])
+})
+
+test('the build lock records its owner and refuses a live one', async ({ assert, cleanup }) => {
+  const directory = await mkdtemp(join(tmpdir(), 'sqlite_backup_lock_'))
+  cleanup(() => rm(directory, { recursive: true, force: true }))
+  const lock = join(directory, 'consumer-build.lock')
+
+  acquireLock(lock)
+  assert.equal(await readFile(lock, 'utf8'), String(process.pid))
+  assert.throws(() => acquireLock(lock), new RegExp(`PID ${process.pid}`))
+  releaseLock(lock)
+  assert.deepEqual(await readdir(directory), [])
+
+  await writeFile(lock, String(process.ppid))
+  releaseLock(lock)
+  assert.equal(await readFile(lock, 'utf8'), String(process.ppid), 'another owner keeps its lock')
+})
+
+test('a lock left by an exited run is claimed without leftovers', async ({ assert, cleanup }) => {
+  const directory = await mkdtemp(join(tmpdir(), 'sqlite_backup_lock_'))
+  cleanup(() => rm(directory, { recursive: true, force: true }))
+  const lock = join(directory, 'consumer-build.lock')
+  const exited = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+    encoding: 'utf8',
+  })
+  await writeFile(lock, exited.stdout)
+
+  acquireLock(lock)
+  assert.equal(await readFile(lock, 'utf8'), String(process.pid))
+  assert.deepEqual(await readdir(directory), ['consumer-build.lock'])
+  releaseLock(lock)
 })

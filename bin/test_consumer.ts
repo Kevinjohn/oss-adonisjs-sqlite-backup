@@ -1,15 +1,17 @@
-import { closeSync, mkdirSync, openSync, rmSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { copyFile, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { listArchiveProblems, readArchive, type PackedManifest } from './package_contents.ts'
 import {
+  acquireLock,
   ConsumerUsageError,
   consumerUsage,
   killActiveCommand,
   listPackageDiagnostics,
   parseConsumerOptions,
+  releaseLock,
   resolveLatestVersion,
   resolvePeerFloor,
   resolveTemporaryParent,
@@ -70,7 +72,7 @@ function removeTemporary(directory?: string): void {
 
 function releaseBuildLock(): void {
   if (!ownsBuildLock) return
-  rmSync(buildLock, { force: true })
+  releaseLock(buildLock)
   ownsBuildLock = false
 }
 
@@ -97,14 +99,7 @@ async function readJson<T>(path: string): Promise<T> {
 /** Builds and packs the checkout into `archive`, holding the checkout's build lock. */
 async function packCheckout(archive: string): Promise<void> {
   mkdirSync(join(root, 'tmp'), { recursive: true })
-  try {
-    closeSync(openSync(buildLock, 'wx'))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    throw new Error(
-      `Another consumer run is building this checkout (${buildLock}); wait for it, or remove the lock if no run is active`
-    )
-  }
+  acquireLock(buildLock)
   ownsBuildLock = true
   try {
     await run(root, ['pnpm', 'build'], process.env)

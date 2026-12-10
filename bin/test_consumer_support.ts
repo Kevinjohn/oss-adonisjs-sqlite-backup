@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, linkSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 /** A peer set the consumer installs: the declared floors or the newest versions in range. */
@@ -180,4 +181,76 @@ export function listPackageDiagnostics(output: string, packageName: string): str
     `(^|/)node_modules/${escaped}/[^(]*\\(\\d+,\\d+\\): error TS\\d+:`
   )
   return output.split('\n').filter((line) => insidePackage.test(line))
+}
+
+function isRunning(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+function readLockOwner(lock: string): number | undefined {
+  try {
+    return Number(readFileSync(lock, 'utf8'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+/**
+ * Take the lock file for this process. The lock appears with its owner's PID already written, so
+ * a lock whose owner is gone is stale: it is renamed aside, which only one claimant can do, and a
+ * live lock moved aside by a lost race is put back.
+ */
+export function acquireLock(lock: string): void {
+  const busy = (owner: number | undefined) =>
+    new Error(
+      `Another consumer run (PID ${owner}) is building this checkout; wait for it (${lock})`
+    )
+  const candidate = `${lock}.${process.pid}.${randomUUID()}`
+  writeFileSync(candidate, String(process.pid))
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        linkSync(candidate, lock)
+        return
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
+      const owner = readLockOwner(lock)
+      if (owner === undefined) continue
+      if (isRunning(owner)) throw busy(owner)
+      const stale = `${lock}.stale.${randomUUID()}`
+      try {
+        renameSync(lock, stale)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+        throw error
+      }
+      const moved = readLockOwner(stale)
+      if (moved !== owner) {
+        try {
+          linkSync(stale, lock)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        }
+        rmSync(stale, { force: true })
+        throw busy(moved)
+      }
+      rmSync(stale, { force: true })
+    }
+    throw busy(readLockOwner(lock))
+  } finally {
+    rmSync(candidate, { force: true })
+  }
+}
+
+/** Remove the lock file only while this process still owns it. */
+export function releaseLock(lock: string): void {
+  if (readLockOwner(lock) === process.pid) rmSync(lock, { force: true })
 }
