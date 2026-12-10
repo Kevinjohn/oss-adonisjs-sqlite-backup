@@ -56,6 +56,47 @@ test('files the specs read run the full suite without building the package', ({ 
   }
 })
 
+test('built-export specs run after a build with TEST_BUILT_EXPORTS, never on their own', ({
+  assert,
+}) => {
+  for (const path of ['tests/package_exports.spec.ts', 'tests/package_files.spec.ts']) {
+    const plan = planChangedChecks(makeChangedFiles(path))
+    const commands = readPlannedCommands(plan)
+    assert.deepEqual(Object.keys(commands), [
+      'format',
+      'lint',
+      'typecheck',
+      'build',
+      'built exports',
+    ])
+    assert.deepInclude(plan, { label: 'tests', skip: 'the changed specs run under built exports' })
+    assert.deepInclude(plan.at(-1), {
+      command: ['pnpm', 'test:built-exports'],
+      countsTests: true,
+      requiresTests: true,
+    })
+    assert.deepInclude(planChangedChecks(makeChangedFiles(path), { static: true }), {
+      label: 'built exports',
+      skip: '--static leaves out pnpm test:built-exports',
+    })
+  }
+  assert.deepEqual(
+    readPlannedCommands(
+      planChangedChecks(makeChangedFiles('tests/package_exports.spec.ts', 'tests/create.spec.ts'))
+    ).tests,
+    ['pnpm', 'quick:test', '--files=tests/create.spec.ts']
+  )
+})
+
+test('package source checks the built exports after the build', ({ assert }) => {
+  const labels = planChangedChecks(makeChangedFiles('src/create.ts')).map(({ label }) => label)
+  assert.deepEqual(labels.slice(-2), ['build', 'built exports'])
+  assert.notProperty(
+    readPlannedCommands(planChangedChecks(makeChangedFiles('README.md'))),
+    'built exports'
+  )
+})
+
 test('lockfile and workspace changes run lint and typecheck', ({ assert }) => {
   for (const path of ['pnpm-lock.yaml', 'pnpm-workspace.yaml']) {
     assert.properties(
@@ -174,6 +215,7 @@ test('--static names each selected suite in a skip line instead of running it', 
     ['docs build', '--static leaves out pnpm docs:build'],
     ['test suite', '--static leaves out pnpm quick:test'],
     ['build', '--static leaves out pnpm build'],
+    ['built exports', '--static leaves out pnpm test:built-exports'],
   ])
     assert.deepInclude(plan, { label, skip })
 })
