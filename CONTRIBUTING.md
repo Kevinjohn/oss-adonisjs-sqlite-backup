@@ -23,17 +23,17 @@ pnpm quick:test
 
 Run the repository scripts, not the bare tools. They carry the flags used by CI.
 
-| Script                    | What it does                                                                                                                                               |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm format:check`       | Checks formatting on repository files                                                                                                                      |
-| `pnpm lint`               | Runs ESLint with the AdonisJS config (`--max-warnings 0`)                                                                                                  |
-| `pnpm typecheck`          | Runs TypeScript without emitting                                                                                                                           |
-| `pnpm quick:test`         | Runs the Japa test suite                                                                                                                                   |
-| `pnpm test`               | Runs `pnpm lint` and `pnpm quick:test` with coverage gates                                                                                                 |
-| `pnpm build`              | Compiles to `build/` and emits declarations and stubs                                                                                                      |
-| `pnpm test:built-exports` | After `pnpm build`, checks every built entry point and the packed file list                                                                                |
-| `pnpm test:consumer`      | Packs the package and runs it in consumer applications at the peer floors and the latest peers (`--profile=floor\|latest\|all`, `--package=<archive.tgz>`) |
-| `pnpm release`            | Runs the release readiness gate (`bin/release_check.sh`)                                                                                                   |
+| Script                    | What it does                                                                                                                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm format:check`       | Checks formatting on repository files                                                                                                                                   |
+| `pnpm lint`               | Runs ESLint with the AdonisJS config (`--max-warnings 0`)                                                                                                               |
+| `pnpm typecheck`          | Runs TypeScript without emitting                                                                                                                                        |
+| `pnpm quick:test`         | Runs the Japa test suite                                                                                                                                                |
+| `pnpm test`               | Runs `pnpm lint` and `pnpm quick:test` with coverage gates                                                                                                              |
+| `pnpm build`              | Compiles to `build/` and emits declarations and stubs                                                                                                                   |
+| `pnpm test:built-exports` | After `pnpm build`, checks every built entry point and the packed file list                                                                                             |
+| `pnpm test:consumer`      | Packs the package and runs it in consumer applications at the peer floors and the latest peers (`--profile=floor\|latest\|all`, `--package=<archive.tgz or https URL>`) |
+| `pnpm release`            | Runs the release readiness gate (`bin/release_check.sh`)                                                                                                                |
 
 ## Documentation
 

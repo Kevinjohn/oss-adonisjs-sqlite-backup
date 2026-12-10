@@ -1,7 +1,13 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from '@japa/runner'
 import {
   ConsumerUsageError,
+  listPackageDiagnostics,
   parseConsumerOptions,
+  resolveTemporaryParent,
+  runCommand,
   resolveLatestVersion,
   resolvePeerFloor,
 } from '../../bin/test_consumer_support.ts'
@@ -50,4 +56,63 @@ test('the latest peer is the greatest stable version inside the range', ({ asser
     /no stable version for "\^8\.0\.0"/
   )
   assert.throws(() => resolveLatestVersion('typescript', '^5.9.3', '6.0.3'), /no version list/)
+})
+
+test('a command returns its stdout without its stderr', async ({ assert }) => {
+  const script = "process.stdout.write('out'); process.stderr.write('warn')"
+  const stdout = await runCommand(process.cwd(), [process.execPath, '-e', script], {
+    env: process.env,
+  })
+  assert.equal(stdout, 'out')
+  await assert.rejects(
+    () =>
+      runCommand(process.cwd(), [process.execPath, '-e', `${script}; process.exit(3)`], {
+        env: process.env,
+      }),
+    /failed \(3\)\noutwarn/
+  )
+  assert.equal(
+    await runCommand(process.cwd(), [process.execPath, '-e', 'process.exit(2)'], {
+      env: process.env,
+      exitCodes: [0, 2],
+    }),
+    ''
+  )
+})
+
+test('a timed-out command fails even when its group leader exited zero', async ({ assert }) => {
+  // The background sleep keeps the output pipe open after the shell exits zero.
+  await assert.rejects(
+    () =>
+      runCommand(process.cwd(), ['sh', '-c', 'sleep 30 & exit 0'], {
+        env: process.env,
+        timeoutMs: 300,
+      }),
+    /timed out after 300ms/
+  )
+}).timeout(10_000)
+
+test('temporary directories avoid parents with node_modules above them', async ({
+  assert,
+  cleanup,
+}) => {
+  const base = await mkdtemp(join(tmpdir(), 'sqlite_backup_parent_'))
+  cleanup(() => rm(base, { recursive: true, force: true }))
+  await mkdir(join(base, 'checkout', 'node_modules'), { recursive: true })
+  await mkdir(join(base, 'checkout', 'tmp'))
+  await mkdir(join(base, 'clean'))
+  const inside = join(base, 'checkout', 'tmp')
+  assert.equal(resolveTemporaryParent([inside, join(base, 'clean')]), join(base, 'clean'))
+  assert.throws(() => resolveTemporaryParent([inside]), /set TMPDIR elsewhere/)
+})
+
+test('only diagnostics inside the package count', ({ assert }) => {
+  const output = [
+    'node_modules/.pnpm/core/node_modules/@adonisjs/core/build/a.d.ts(1,2): error TS2307: x',
+    'node_modules/.pnpm/pkg/node_modules/@kevinjohn/adonisjs-sqlite-backup/build/commands/main.d.ts(1,27): error TS2305: y',
+    'smoke.ts(3,1): error TS2322: z',
+  ].join('\n')
+  assert.deepEqual(listPackageDiagnostics(output, '@kevinjohn/adonisjs-sqlite-backup'), [
+    'node_modules/.pnpm/pkg/node_modules/@kevinjohn/adonisjs-sqlite-backup/build/commands/main.d.ts(1,27): error TS2305: y',
+  ])
 })

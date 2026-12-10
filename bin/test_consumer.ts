@@ -1,39 +1,35 @@
-import { spawn, type ChildProcess } from 'node:child_process'
-import { rmSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, rmSync } from 'node:fs'
 import { copyFile, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { listArchiveProblems, readArchive, type PackedManifest } from './package_contents.ts'
 import {
   ConsumerUsageError,
   consumerUsage,
+  killActiveCommand,
+  listPackageDiagnostics,
   parseConsumerOptions,
   resolveLatestVersion,
   resolvePeerFloor,
+  resolveTemporaryParent,
+  runCommand,
   type ConsumerProfile,
 } from './test_consumer_support.ts'
 
 // Builds and packs the package once, then installs that archive into isolated consumer
 // applications at the declared peer floors and at the newest peers in range. `--package=<tgz>`
-// checks an existing archive instead; the release gate passes its candidate.
-
-interface PackedManifest {
-  name: string
-  version: string
-  exports: Record<string, string>
-  peerDependencies: Record<string, string>
-  peerDependenciesMeta?: Record<string, { optional?: boolean }>
-}
+// checks an existing archive (a local path or an https URL) instead; CI and the release gate
+// pass the archive they built.
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const commandTimeoutMs = 10 * 60_000
 const repository = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
   packageManager: string
 }
 // Consumer tooling, not peers: the versions the repository itself tests with.
 const tooling = ['luxon', '@types/node', '@types/luxon']
-// The configure stub has no export of its own; the configure command reads it through stubsRoot.
-const requiredFiles = ['build/commands/commands.json', 'build/stubs/config/backup.stub']
+// A build cleans build/, so two runs in one checkout must not build and pack at once.
+const buildLock = join(root, 'tmp', 'consumer-build.lock')
 
 let options: ReturnType<typeof parseConsumerOptions>
 try {
@@ -48,16 +44,19 @@ if (Number(process.versions.node.split('.')[0]) !== 24) {
   process.exit(2)
 }
 
-// A caller's module search path or preloads must not reach into the consumers.
+// A caller's module search path, preloads or environment must not reach into the consumers;
+// each fixture sets its own NODE_ENV.
 const consumerEnv: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' }
 delete consumerEnv.NODE_PATH
 delete consumerEnv.NODE_OPTIONS
+delete consumerEnv.NODE_ENV
+const temporaryParent = resolveTemporaryParent([tmpdir(), '/tmp'])
 
 const temporary = new Set<string>()
-let active: ChildProcess | undefined
+let ownsBuildLock = false
 
 async function makeTemporary(prefix: string): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), prefix))
+  const directory = await mkdtemp(join(temporaryParent, prefix))
   temporary.add(directory)
   return directory
 }
@@ -69,84 +68,57 @@ function removeTemporary(directory?: string): void {
   }
 }
 
-function killGroup(child: ChildProcess): void {
-  try {
-    if (child.pid) process.kill(-child.pid, 'SIGKILL')
-  } catch (error) {
-    // The group has already exited.
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
-  }
+function releaseBuildLock(): void {
+  if (!ownsBuildLock) return
+  rmSync(buildLock, { force: true })
+  ownsBuildLock = false
 }
 
 for (const [signal, exitCode] of [
+  ['SIGHUP', 129],
   ['SIGINT', 130],
   ['SIGTERM', 143],
 ] as const) {
   process.on(signal, () => {
     console.error(`[consumer] ${signal}: stopping and removing temporary directories`)
-    if (active) killGroup(active)
+    killActiveCommand()
     removeTemporary()
+    releaseBuildLock()
     process.exit(exitCode)
   })
 }
 
-/** Runs a command in its own process group and returns its output; throws with it on failure. */
-function run(cwd: string, command: string[], env = consumerEnv): Promise<string> {
-  console.log(`[consumer] ${command.join(' ')}`)
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(command[0], command.slice(1), {
-      cwd,
-      env,
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    active = child
-    let output = ''
-    let timedOut = false
-    child.stdout.on('data', (chunk) => (output += chunk))
-    child.stderr.on('data', (chunk) => (output += chunk))
-    const timer = setTimeout(() => {
-      timedOut = true
-      killGroup(child)
-    }, commandTimeoutMs)
-    const fail = (reason: string) =>
-      reject(new Error(`${command.join(' ')} ${reason}\n${output.slice(-8000)}`))
-    child.once('error', (error) => {
-      clearTimeout(timer)
-      fail(`could not start: ${error.message}`)
-    })
-    child.once('close', (code, signal) => {
-      clearTimeout(timer)
-      if (active === child) active = undefined
-      if (code === 0) resolvePromise(output)
-      else fail(timedOut ? `timed out after ${commandTimeoutMs}ms` : `failed (${code ?? signal})`)
-    })
-  })
-}
+const run = (cwd: string, command: string[], env = consumerEnv) => runCommand(cwd, command, { env })
 
 async function readJson<T>(path: string): Promise<T> {
   return JSON.parse(await readFile(path, 'utf8')) as T
 }
 
-/** The manifest and file list of the archive itself, not of the checkout it came from. */
-async function readArchive(archive: string, workspace: string) {
-  const listing = await run(workspace, ['tar', '-tzf', archive])
-  const files = listing
-    .split('\n')
-    .filter(Boolean)
-    .map((path) => path.replace(/^package\//, ''))
-  await run(workspace, ['tar', '-xzf', archive, 'package/package.json'])
-  const manifest = await readJson<PackedManifest>(join(workspace, 'package/package.json'))
-  return { files, manifest }
+/** Builds and packs the checkout into `archive`, holding the checkout's build lock. */
+async function packCheckout(archive: string): Promise<void> {
+  mkdirSync(join(root, 'tmp'), { recursive: true })
+  try {
+    closeSync(openSync(buildLock, 'wx'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    throw new Error(
+      `Another consumer run is building this checkout (${buildLock}); wait for it, or remove the lock if no run is active`
+    )
+  }
+  ownsBuildLock = true
+  try {
+    await run(root, ['pnpm', 'build'], process.env)
+    await run(root, ['pnpm', 'pack', '--out', archive], process.env)
+  } finally {
+    releaseBuildLock()
+  }
 }
 
-function assertArtifactFiles(manifest: PackedManifest, files: string[]): void {
-  const expected = Object.values(manifest.exports).flatMap((target) => {
-    const path = target.replace(/^\.\//, '')
-    return [path, path.replace(/\.js$/, '.d.ts')]
-  })
-  const missing = [...expected, ...requiredFiles].filter((path) => !files.includes(path))
-  if (missing.length) throw new Error(`The archive is missing ${missing.join(', ')}`)
+async function copyArchive(source: string, archive: string): Promise<void> {
+  if (!source.startsWith('https://')) return copyFile(resolve(root, source), archive)
+  const response = await fetch(source)
+  if (!response.ok) throw new Error(`Could not download ${source}: HTTP ${response.status}`)
+  await writeFile(archive, Buffer.from(await response.arrayBuffer()))
 }
 
 /** Installs the archive with exactly the given dependencies, under strict peer checks. */
@@ -224,22 +196,32 @@ async function checkProfile(profile: ConsumerProfile, archive: string, manifest:
     ['packed_consumer_commands.ts', 'commands.ts'],
   ])
     await copyFile(join(root, 'bin', fixture), join(app, target))
-  await writeFile(
-    join(app, 'tsconfig.json'),
-    JSON.stringify({
-      compilerOptions: {
-        module: 'NodeNext',
-        moduleResolution: 'NodeNext',
-        target: 'ES2022',
-        noEmit: true,
-        skipLibCheck: true,
-        strict: true,
-      },
-      files: ['smoke.ts', 'commands.ts'],
-    })
-  )
+  const compilerOptions = {
+    module: 'NodeNext',
+    moduleResolution: 'NodeNext',
+    target: 'ES2022',
+    noEmit: true,
+    skipLibCheck: true,
+    strict: true,
+  }
+  const files = ['smoke.ts', 'commands.ts']
+  await writeFile(join(app, 'tsconfig.json'), JSON.stringify({ compilerOptions, files }))
   await run(app, ['pnpm', 'exec', 'tsc'])
-  await run(app, ['node', 'smoke.mjs'])
+  // The package's own declarations must check cleanly too. Peers' declarations have errors of
+  // their own under full library checking, so only diagnostics inside this package count.
+  await writeFile(
+    join(app, 'tsconfig.declarations.json'),
+    JSON.stringify({ compilerOptions: { ...compilerOptions, skipLibCheck: false }, files })
+  )
+  const declarations = await runCommand(
+    app,
+    ['pnpm', 'exec', 'tsc', '--pretty', 'false', '-p', 'tsconfig.declarations.json'],
+    { env: consumerEnv, exitCodes: [0, 1, 2] }
+  )
+  const diagnostics = listPackageDiagnostics(declarations, manifest.name)
+  if (diagnostics.length)
+    throw new Error(`The packed declarations do not compile:\n${diagnostics.join('\n')}`)
+  await run(app, ['node', 'smoke.mjs'], { ...consumerEnv, NODE_ENV: 'test' })
   removeTemporary(app)
 
   // A production install with only the required peers: no assembler, no TypeScript. Lucid
@@ -252,7 +234,7 @@ async function checkProfile(profile: ConsumerProfile, archive: string, manifest:
     luxon: tools.luxon,
   })
   await copyFile(join(root, 'bin', 'packed_consumer_runtime.mjs'), join(runtime, 'runtime.mjs'))
-  await run(runtime, ['node', 'runtime.mjs'])
+  await run(runtime, ['node', 'runtime.mjs'], { ...consumerEnv, NODE_ENV: 'production' })
   removeTemporary(runtime)
   console.log(`[consumer] PASS ${profile}`)
 }
@@ -261,12 +243,11 @@ try {
   const workspace = await makeTemporary('sqlite_backup_archive_')
   // Every consumer installs this one private copy, so a rebuild cannot change it mid-run.
   const archive = join(workspace, 'package.tgz')
-  if (options.archive === undefined) {
-    await run(root, ['pnpm', 'build'], process.env)
-    await run(root, ['pnpm', 'pack', '--out', archive], process.env)
-  } else await copyFile(resolve(root, options.archive), archive)
-  const { files, manifest } = await readArchive(archive, workspace)
-  assertArtifactFiles(manifest, files)
+  if (options.archive === undefined) await packCheckout(archive)
+  else await copyArchive(options.archive, archive)
+  const { files, manifest } = readArchive(archive)
+  const problems = listArchiveProblems(files, manifest)
+  if (problems.length) throw new Error(`The archive is not the package:\n${problems.join('\n')}`)
   for (const profile of options.profiles) await checkProfile(profile, archive, manifest)
   console.log(`[consumer] Complete: ${options.profiles.join(', ')}`)
 } catch (error) {
@@ -274,4 +255,5 @@ try {
   process.exitCode = 1
 } finally {
   removeTemporary()
+  releaseBuildLock()
 }

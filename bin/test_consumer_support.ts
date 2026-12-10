@@ -1,3 +1,7 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
 /** A peer set the consumer installs: the declared floors or the newest versions in range. */
 export type ConsumerProfile = 'floor' | 'latest'
 
@@ -9,7 +13,7 @@ export interface ConsumerOptions {
 }
 
 export const consumerUsage =
-  'Usage: pnpm test:consumer [--profile=floor|latest|all] [--package=<archive.tgz>]'
+  'Usage: pnpm test:consumer [--profile=floor|latest|all] [--package=<archive.tgz or https URL>]'
 
 /** Thrown for arguments `pnpm test:consumer` does not accept. */
 export class ConsumerUsageError extends Error {}
@@ -81,4 +85,96 @@ export function resolveLatestVersion(name: string, range: string, published: unk
   const latest = candidates.at(-1)
   if (!latest) throw new Error(`${name}: the registry lists no stable version for "${range}"`)
   return latest.join('.')
+}
+
+const defaultTimeoutMs = 10 * 60_000
+let activeChild: ChildProcess | undefined
+
+function killGroup(child: ChildProcess): void {
+  try {
+    if (child.pid) process.kill(-child.pid, 'SIGKILL')
+  } catch (error) {
+    // The group has already exited.
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+  }
+}
+
+/** Kill the running command's whole process group, for the interrupt handler. */
+export function killActiveCommand(): void {
+  if (activeChild) killGroup(activeChild)
+}
+
+export interface RunCommandOptions {
+  env: NodeJS.ProcessEnv
+  timeoutMs?: number
+  /** Exit codes that count as success; the default is 0 only. */
+  exitCodes?: number[]
+}
+
+/**
+ * Run a command in its own process group and return its stdout. Throws with both streams when
+ * it fails or outlives the timeout, even if the group leader had already exited successfully.
+ */
+export function runCommand(
+  cwd: string,
+  command: string[],
+  { env, timeoutMs = defaultTimeoutMs, exitCodes = [0] }: RunCommandOptions
+): Promise<string> {
+  console.log(`[consumer] ${command.join(' ')}`)
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(command[0], command.slice(1), {
+      cwd,
+      env,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    activeChild = child
+    let stdout = ''
+    let stderr = ''
+    let timedOut = false
+    child.stdout.on('data', (chunk) => (stdout += chunk))
+    child.stderr.on('data', (chunk) => (stderr += chunk))
+    const timer = setTimeout(() => {
+      timedOut = true
+      killGroup(child)
+    }, timeoutMs)
+    const fail = (reason: string) =>
+      reject(new Error(`${command.join(' ')} ${reason}\n${(stdout + stderr).slice(-8000)}`))
+    child.once('error', (error) => {
+      clearTimeout(timer)
+      fail(`could not start: ${error.message}`)
+    })
+    child.once('close', (code, signal) => {
+      clearTimeout(timer)
+      if (activeChild === child) activeChild = undefined
+      if (timedOut) fail(`timed out after ${timeoutMs}ms`)
+      else if (code !== null && exitCodes.includes(code)) resolvePromise(stdout)
+      else fail(`failed (${code ?? signal})`)
+    })
+  })
+}
+
+/**
+ * The first candidate with no `node_modules` in it or any ancestor. Node walks ancestor
+ * `node_modules` directories, so a consumer below one would resolve packages it never installed.
+ */
+export function resolveTemporaryParent(candidates: string[]): string {
+  const parent = candidates.find((candidate) => {
+    for (let directory = resolve(candidate); ; directory = dirname(directory)) {
+      if (existsSync(join(directory, 'node_modules'))) return false
+      if (dirname(directory) === directory) return true
+    }
+  })
+  if (!parent)
+    throw new Error(
+      `Every temporary directory has node_modules above it (${candidates.join(', ')}); set TMPDIR elsewhere`
+    )
+  return parent
+}
+
+/** The compiler diagnostics reported inside one installed package's own files. */
+export function listPackageDiagnostics(output: string, packageName: string): string[] {
+  return output
+    .split('\n')
+    .filter((line) => line.includes(`/node_modules/${packageName}/`) && / error TS\d+:/.test(line))
 }
