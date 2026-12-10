@@ -60,4 +60,4 @@ process, and immediately fail if the holder is an operation on the same event lo
 
 The stopped-server `OperatorDatabase` API is for maintenance that needs the application server to
 be stopped. It takes an explicit confirmation flag before exposing the database path and manages an
-exclusive SQLite maintenance lease; see the [generated API](../reference/api/index.md).
+exclusive SQLite maintenance lease; see the [API overview](../reference/api.md).

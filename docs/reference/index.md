@@ -41,6 +41,6 @@ instead use AdonisJS `InvalidArgumentsException`.
 
 ## Public exports
 
-The generated [API reference](api/index.md) is built from every public export-map source: the root package,
-types, Ace commands, configured service, provider and test helpers. It includes the standalone
-`BackupArchive` and `OperatorDatabase` APIs and the configured `SqliteBackup` service.
+The [API overview](api.md) links to the package entrypoints and explains how to build the full
+reference. It includes the standalone `BackupArchive` and `OperatorDatabase` APIs and the configured
+`SqliteBackup` service.

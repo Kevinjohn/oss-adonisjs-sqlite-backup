@@ -237,8 +237,8 @@ Import `errors` from `@kevinjohn/adonisjs-sqlite-backup`. The package codes
 
 ## Where to go next
 
-- **Documentation site source**: [docs/index.md](docs/index.md) — guides for installation,
-  operations, recovery, security and the generated public API.
+- [Documentation for main](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/blob/main/docs/index.md)
+  covers installation, operations, recovery, security and public API sources.
 - **User stories**: [user-stories/README.md](user-stories/README.md) — source-reviewed backup,
   verify, prune, `db:upgrade`, restore-prepare and `OperatorDatabase` flows with Mermaid diagrams.
 - **Design decisions**: [DECISIONS.md](DECISIONS.md) — standalone API adoption and Ace binding resolution.

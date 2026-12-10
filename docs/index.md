@@ -12,7 +12,7 @@ applications using `better-sqlite3`.
 - [Recovery and security](guide/recovery-security.md): staged restore, signed off-host bundles,
   and key rotation.
 - [Runtime and errors](reference/): operational limits and stable package error codes.
-- [Generated API](reference/api/index.md): TypeDoc reference for the package's public export map.
+- [API overview](reference/api.md): public entrypoints and how to generate the full API reference.
 
 The repository also keeps source-reviewed [user stories](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/tree/main/user-stories)
 and [design decisions](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/blob/main/DECISIONS.md).
