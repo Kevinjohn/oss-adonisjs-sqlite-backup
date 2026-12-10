@@ -130,7 +130,10 @@ test('the build lock records its owner and refuses a live one', async ({ assert,
 
   acquireLock(lock)
   assert.equal(await readFile(lock, 'utf8'), String(process.pid))
-  assert.throws(() => acquireLock(lock), new RegExp(`PID ${process.pid}`))
+  assert.throws(
+    () => acquireLock(lock),
+    `wait for it, or delete ${lock} if PID ${process.pid} is not a consumer run`
+  )
   releaseLock(lock)
   assert.deepEqual(await readdir(directory), [])
 

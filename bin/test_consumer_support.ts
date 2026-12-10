@@ -208,9 +208,10 @@ function readLockOwner(lock: string): number | undefined {
  * live lock moved aside by a lost race is put back.
  */
 export function acquireLock(lock: string): void {
+  // A dead run's PID can be reused by an unrelated process, so say when deleting is safe.
   const busy = (owner: number | undefined) =>
     new Error(
-      `Another consumer run (PID ${owner}) is building this checkout; wait for it (${lock})`
+      `Another consumer run (PID ${owner}) is building this checkout; wait for it, or delete ${lock} if PID ${owner} is not a consumer run`
     )
   const candidate = `${lock}.${process.pid}.${randomUUID()}`
   writeFileSync(candidate, String(process.pid))
