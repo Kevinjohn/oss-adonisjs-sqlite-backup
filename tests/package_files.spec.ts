@@ -1,44 +1,25 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from '@japa/runner'
+import { listArchiveProblems, readArchive } from '../bin/package_contents.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-
-/** Paths `pnpm pack` would put in the package archive. */
-function listPackedFiles(): string[] {
-  const pack = spawnSync('pnpm', ['pack', '--dry-run', '--json'], { cwd: root, encoding: 'utf8' })
-  if (pack.status !== 0) throw new Error(pack.stderr)
-  return (JSON.parse(pack.stdout) as { files: { path: string }[] }).files.map((file) => file.path)
-}
-
-const rootFiles = ['CHANGELOG.md', 'LICENSE.md', 'README.md', 'package.json']
 
 if (process.env.TEST_BUILT_EXPORTS === '1') {
-  test('packs only the built package and its release documents', ({ assert }) => {
-    const files = listPackedFiles()
-    const unexpected = files.filter(
-      (path) =>
-        !rootFiles.includes(path) &&
-        !(/^build\/.+\.(js|d\.ts|json|stub)$/.test(path) && !/^build\/(bin|tests)\//.test(path))
-    )
-    assert.deepEqual(unexpected, [])
+  test('the packed archive ships exactly the public exports, build output and documents', async ({
+    assert,
+    cleanup,
+  }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'sqlite_backup_pack_'))
+    cleanup(() => rm(directory, { recursive: true, force: true }))
+    const archive = join(directory, 'package.tgz')
+    const pack = spawnSync('pnpm', ['pack', '--out', archive], { cwd: root, encoding: 'utf8' })
+    assert.equal(pack.status, 0, pack.stderr)
 
-    // Every entry point with its declarations, the Ace index and the configure stub.
-    const entryPoints = Object.values(manifest.exports as Record<string, string>).flatMap(
-      (target) => {
-        const path = target.replace(/^\.\//, '')
-        return [path, path.replace(/\.js$/, '.d.ts')]
-      }
-    )
-    for (const path of [
-      ...rootFiles,
-      ...entryPoints,
-      'build/commands/commands.json',
-      'build/stubs/main.js',
-      'build/stubs/config/backup.stub',
-    ])
-      assert.include(files, path)
+    const { files, manifest } = readArchive(archive)
+    assert.deepEqual(listArchiveProblems(files, manifest), [])
   })
 }
