@@ -47,7 +47,7 @@ node ace db:backup verify
 ```
 
 Creation takes an online SQLite snapshot, runs `integrity_check` and `foreign_key_check`, writes a
-SHA-256 manifest, and publishes the bundle with a `READY` marker. The [API overview](../reference/api.md)
+SHA-256 manifest, and publishes the bundle with a `READY` marker. The [API overview](../reference/api-overview.md)
 covers standalone `BackupArchive` operations and the configured `sqlite.backup` service.
 
 For application tests, use `fakeSqliteBackup(app, overrides)` from

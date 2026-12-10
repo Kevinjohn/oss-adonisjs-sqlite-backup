@@ -41,6 +41,6 @@ instead use AdonisJS `InvalidArgumentsException`.
 
 ## Public exports
 
-The [API overview](api.md) links to the package entrypoints and explains how to build the full
+The [API overview](api-overview.md) links to the package entrypoints and explains how to build the full
 reference. It includes the standalone `BackupArchive` and `OperatorDatabase` APIs and the configured
 `SqliteBackup` service.
