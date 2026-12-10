@@ -174,7 +174,10 @@ export function resolveTemporaryParent(candidates: string[]): string {
 
 /** The compiler diagnostics reported inside one installed package's own files. */
 export function listPackageDiagnostics(output: string, packageName: string): string[] {
-  return output
-    .split('\n')
-    .filter((line) => line.includes(`/node_modules/${packageName}/`) && / error TS\d+:/.test(line))
+  // tsc prints paths relative to the consumer, so the package may start the line.
+  const escaped = packageName.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+  const insidePackage = new RegExp(
+    `(^|/)node_modules/${escaped}/[^(]*\\(\\d+,\\d+\\): error TS\\d+:`
+  )
+  return output.split('\n').filter((line) => insidePackage.test(line))
 }

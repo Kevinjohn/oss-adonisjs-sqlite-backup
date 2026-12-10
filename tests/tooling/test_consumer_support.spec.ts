@@ -110,9 +110,12 @@ test('only diagnostics inside the package count', ({ assert }) => {
   const output = [
     'node_modules/.pnpm/core/node_modules/@adonisjs/core/build/a.d.ts(1,2): error TS2307: x',
     'node_modules/.pnpm/pkg/node_modules/@kevinjohn/adonisjs-sqlite-backup/build/commands/main.d.ts(1,27): error TS2305: y',
+    'node_modules/@kevinjohn/adonisjs-sqlite-backup/build/index.d.ts(2,1): error TS2307: w',
+    'node_modules/@kevinjohn/adonisjs-sqlite-backup-extra/build/index.d.ts(2,1): error TS2307: v',
     'smoke.ts(3,1): error TS2322: z',
   ].join('\n')
   assert.deepEqual(listPackageDiagnostics(output, '@kevinjohn/adonisjs-sqlite-backup'), [
     'node_modules/.pnpm/pkg/node_modules/@kevinjohn/adonisjs-sqlite-backup/build/commands/main.d.ts(1,27): error TS2305: y',
+    'node_modules/@kevinjohn/adonisjs-sqlite-backup/build/index.d.ts(2,1): error TS2307: w',
   ])
 })
