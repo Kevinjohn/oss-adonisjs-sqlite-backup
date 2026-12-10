@@ -60,7 +60,8 @@
     "exclude": [
       "tests/**",
       "bin/**",
-      "src/types.ts"
+      "src/types.ts",
+      "commands/main.d.ts"
     ],
     "all": true,
     "include": [
