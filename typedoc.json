@@ -1,0 +1,46 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "entryPoints": [
+    "index.ts",
+    "configure.ts",
+    "src/types.ts",
+    "commands/db_backup.ts",
+    "commands/db_upgrade.ts",
+    "services/main.ts",
+    "providers/sqlite_backup_provider.ts",
+    "src/testing/main.ts"
+  ],
+  "out": "docs/reference/api",
+  "plugin": ["typedoc-plugin-markdown"],
+  "entryFileName": "index",
+  "readme": "none",
+  "externalSymbolLinkMappings": {
+    "@adonisjs/ace": {
+      "CommandMetaData": "https://github.com/adonisjs/ace/blob/v14.1.1/src/types.ts"
+    }
+  },
+  "excludePrivate": true,
+  "excludeInternal": true,
+  "hidePageHeader": true,
+  "githubPages": false,
+  "gitRevision": "main",
+  "treatWarningsAsErrors": true,
+  "validation": {
+    "notExported": true,
+    "invalidLink": true,
+    "rewrittenLink": true,
+    "notDocumented": false,
+    "unusedMergeModuleWith": true
+  },
+  "requiredToBeDocumented": [
+    "Enum",
+    "EnumMember",
+    "Variable",
+    "Function",
+    "Class",
+    "Interface",
+    "Method",
+    "Accessor",
+    "TypeAlias"
+  ]
+}

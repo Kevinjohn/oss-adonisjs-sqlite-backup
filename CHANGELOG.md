@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a documentation site and generated API reference, with source links that work in a fresh checkout.
+
 ## 0.11.1 - 2026-12-07
 
 - Add optional TypeScript peer support for `^5.9.3 || ^6.0.3`.
