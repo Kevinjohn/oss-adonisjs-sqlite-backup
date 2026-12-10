@@ -8,7 +8,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -210,22 +210,54 @@ function collectLinks(markdown: Markdown): { target: string; line: number }[] {
   return output
 }
 
+type WorkingTreeFileOptions = {
+  includeUntracked?: boolean
+  pathspec?: string[]
+}
+
+/** List indexed working-tree files and optionally new, non-ignored files. */
+export async function listWorkingTreeFiles(
+  root: string,
+  { includeUntracked = false, pathspec = [] }: WorkingTreeFileOptions = {}
+): Promise<string[]> {
+  const gitPaths = (args: string[]) =>
+    execFileSync('git', [...args, '-z', '--', ...pathspec], { cwd: root, encoding: 'utf8' })
+      .split('\0')
+      .filter(Boolean)
+  const files = new Set(
+    gitPaths([
+      'ls-files',
+      '--cached',
+      ...(includeUntracked ? ['--others', '--exclude-standard'] : []),
+    ])
+  )
+  const candidates = new Set(
+    gitPaths(['diff-files', '--name-only', '--no-renames', '--diff-filter=D'])
+  )
+  const canonicalRoot = await realpath(root)
+  for (const file of candidates) {
+    const path = resolve(root, file)
+    try {
+      // Git can report inaccessible paths as deleted. Only omit confirmed absences.
+      await lstat(path)
+    } catch (error) {
+      if (isMissing(error)) {
+        try {
+          await resolvePhysicalTarget(canonicalRoot, path, file)
+          files.delete(file)
+        } catch (containmentError) {
+          if (!(containmentError instanceof OutsideCheckoutError)) throw containmentError
+        }
+      } else if (!['EACCES', 'EPERM'].includes(readErrorCode(error) ?? '')) {
+        throw error
+      }
+    }
+  }
+  return [...files].sort()
+}
+
 /** Check local links, GitHub-style ATX heading anchors, and marked source-region examples. */
 export async function checkDocumentation(root: string, files?: string[]): Promise<Diagnostic[]> {
-  const selected =
-    files ??
-    [
-      ...new Set(
-        execFileSync(
-          'git',
-          ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '*.md'],
-          { cwd: root, encoding: 'utf8' }
-        )
-          .split('\0')
-          // Historical entries keep links to the documentation layout that existed when written.
-          .filter((file) => Boolean(file) && file !== 'CHANGELOG.md')
-      ),
-    ].sort()
   const diagnostics: Diagnostic[] = []
   const cache = new Map<string, Promise<string>>()
   let canonicalRoot: string
@@ -233,6 +265,15 @@ export async function checkDocumentation(root: string, files?: string[]): Promis
     canonicalRoot = resolve(await realpath(root))
   } catch (error) {
     throw filesystemFailure('resolve checkout root', root, error)
+  }
+  let selected = files
+  if (!selected) {
+    const workingTree = await listWorkingTreeFiles(root, {
+      includeUntracked: true,
+      pathspec: ['*.md'],
+    })
+    // Historical entries keep links to the documentation layout that existed when written.
+    selected = workingTree.filter((file) => file !== 'CHANGELOG.md')
   }
   const read = (path: string) => {
     if (!cache.has(path)) cache.set(path, readFile(path, 'utf8'))
