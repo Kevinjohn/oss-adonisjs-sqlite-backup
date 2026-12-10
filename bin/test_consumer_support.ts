@@ -53,9 +53,9 @@ function compareVersions(a: Version, b: Version): number {
 /** Each `^x.y.z` alternative of a peer range. Other range forms are refused, not guessed. */
 function parseCaretRange(name: string, range: string): Version[] {
   return range.split('||').map((alternative) => {
-    const base = parseStableVersion(alternative.trim().replace(/^\^/, ''))
-    if (!alternative.trim().startsWith('^') || !base)
-      throw new Error(`${name}: only ^x.y.z peer ranges are supported, found "${range}"`)
+    const caret = /^\^(.*)$/.exec(alternative.trim())
+    const base = caret ? parseStableVersion(caret[1]) : undefined
+    if (!base) throw new Error(`${name}: only ^x.y.z peer ranges are supported, found "${range}"`)
     return base
   })
 }
