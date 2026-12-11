@@ -14,6 +14,7 @@ declare module '@adonisjs/core/types' {
 export default class SqliteBackupProvider {
   constructor(protected app: ApplicationService) {}
 
+  /** Registers the backup service and its test override state as application singletons. */
   register() {
     this.app.container.singleton(SqliteBackupFakes, () => new SqliteBackupFakes())
 

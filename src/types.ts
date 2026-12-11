@@ -3,15 +3,27 @@ import type { SqliteBackup } from './sqlite_backup.ts'
 
 /** The native driver operations this package uses. */
 export interface NativeDatabase {
+  /** Executes SQL without returning result rows. */
   exec(sql: string): unknown
+  /** Prepares one SQL statement for execution with bound parameters. */
   prepare(sql: string): {
+    /** Returns the first result row, or `undefined` if the query found none. */
     get(...params: unknown[]): unknown
+    /** Executes the statement and returns the driver's write metadata. */
     run(...params: unknown[]): unknown
+    /** Returns all result rows. */
     all(...params: unknown[]): unknown[]
-    safeIntegers(enabled?: boolean): { all(...params: unknown[]): unknown[] }
+    /** Controls whether SQLite integer results are returned as bigints. */
+    safeIntegers(enabled?: boolean): {
+      /** Returns all rows using the statement's integer conversion setting. */
+      all(...params: unknown[]): unknown[]
+    }
   }
+  /** Runs a SQLite pragma and optionally returns only its first value. */
   pragma(sql: string, options?: { simple?: boolean }): unknown
+  /** Copies the database to a file using the native online backup API. */
   backup(path: string, options?: { progress?: (info: unknown) => number }): Promise<unknown>
+  /** Closes the native database handle. */
   close(): void
   readonly inTransaction: boolean
 }
@@ -28,6 +40,7 @@ export type BackupErrorCode =
   | 'E_BACKUP_NOT_FOUND'
   | 'E_BACKUP_DISABLED'
 
+/** Holds the archive directory lock until released. */
 export interface DirectoryLock {
   /**
    * Release the directory lock after the protected operation finishes.
@@ -153,6 +166,7 @@ export type CreateBundleOptions = (
   migrationsTable?: string
   lockTimeoutMs?: number
   requireWal?: boolean
+  /** Supplies the current Unix time in milliseconds for bundle timestamps. */
   now?: () => number
 }
 
