@@ -52,4 +52,4 @@ covers standalone `BackupArchive` operations and the configured `sqlite.backup` 
 
 For application tests, use `fakeSqliteBackup(app, overrides)` from
 `@kevinjohn/adonisjs-sqlite-backup/testing`. Restore overrides in teardown with
-`sqliteBackupFakes(app).restore()` so a failed test cannot leave a fake installed for later tests.
+`(await sqliteBackupFakes(app)).restore()` so a failed test cannot leave a fake installed for later tests.

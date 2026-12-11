@@ -5,11 +5,13 @@ As an application operator, I want to configure the Lucid connection, private ba
 **Status:** Operator; current configure and service setup path.
 **Access:** Application operator able to configure Lucid and manage local filesystem permissions.
 **Entry:** `node ace configure @kevinjohn/adonisjs-sqlite-backup`, `config/backup.ts`, and app startup calls to `checkSource()`/`prepareDirectory()` when the resolved `backup.config.directory` is set.
-**Documentation:** [Install](../../README.md#install), [service and configuration](../../README.md#service-and-configuration).
+**Documentation:** [Getting started](../../docs/guide/getting-started.md), [service and configuration](../../README.md#service-and-configuration).
 **Source:** [configure](../../configure.ts), [provider](../../providers/sqlite_backup_provider.ts), [defineConfig](../../src/define_config.ts), [backup service](../../src/sqlite_backup.ts), [pruning](../../src/prune.ts), [directory preparation](../../src/directory.ts), [backup command](../../commands/db_backup.ts).
-**Coverage:** [Configure tests](../../tests/configure.spec.ts), [config source tests](../../tests/config_source.spec.ts).
+**Coverage:** [Configure tests](../../tests/configure.spec.ts), [config source tests](../../tests/config_source.spec.ts) and the [packed command type check](../../bin/packed_consumer_commands.ts).
 
 ## Acceptance criteria
+
+- In a TypeScript host, the installed `@kevinjohn/adonisjs-sqlite-backup/commands` entry resolves with library declaration checking enabled. `getMetaData()` returns Ace metadata, and `getCommand(metadata)` returns a typed Ace command class or `null`. See the [shipped declaration](../../commands/main.d.ts).
 
 | Config key      | Control                   | Required/default/conditions                                                                                                             |
 | --------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -55,6 +57,7 @@ Scope: operator setup and backup-root behaviour in service and command entry poi
 ```mermaid
 flowchart TD
     A["configure(command) creates stub only if absent; registers provider and both command loaders"] --> B["Generated config uses defineConfig when loaded"]
+    A -.-> T["TypeScript resolves the package commands declaration; Ace loads command metadata and classes"]
     B -->|Invalid| X1["Throw InvalidArgumentsException"]
     B -->|Loaded| B0["Resolve provider lazy singleton"]
     B0 --> B1{"Backup config present?"}
