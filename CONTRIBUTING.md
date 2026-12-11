@@ -52,6 +52,10 @@ Generated API Markdown and site output are ignored by Git. `pnpm check:changed` 
 or inputs to the generated API. Under `--static`, the source check still runs and the site build is
 reported as skipped.
 
+The docs workflow uploads the built site on pull requests and deploys successful builds from `main`
+to GitHub Pages. Before the first deployment, set **Settings → Pages → Source** to **GitHub Actions**.
+The workflow also supports a manual deployment from `main`.
+
 ## Code of conduct
 
 Everyone taking part in this project follows the [code of conduct](CODE_OF_CONDUCT.md).

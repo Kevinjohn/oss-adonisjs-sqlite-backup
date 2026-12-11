@@ -11,6 +11,7 @@ applications using `better-sqlite3`.
   boundaries.
 - [Recovery and security](guide/recovery-security.md): staged restore, signed off-host bundles,
   and key rotation.
+- [Create and verify a backup](recipes/verify-a-backup.md): verify the recovery point you just created.
 - [Runtime and errors](reference/): operational limits and stable package error codes.
 - [API overview](reference/api-overview.md): public entrypoints and how to generate the full API reference.
 

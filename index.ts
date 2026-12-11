@@ -1,3 +1,8 @@
+/**
+ * Public exports available from the package root.
+ *
+ * @module sqlite-backup
+ */
 export * as errors from './src/errors.ts'
 
 export { configure } from './configure.ts'
