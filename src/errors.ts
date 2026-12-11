@@ -4,7 +4,7 @@ import type { BackupErrorCode } from './types.ts'
 export { BackupErrorDetails } from './backup_error_details.ts'
 export type { BackupErrorCode }
 
-/** A backup lock is held by another operation. Retry later. */
+/** An archive lock or an exclusive live database lock is unavailable. */
 export class BackupLockedException extends Exception {
   static code = 'E_BACKUP_LOCKED' as const
   static status = 500
@@ -107,11 +107,11 @@ export class BackupOperatorCleanupException extends Exception {
   }
 }
 
-/** Pruning failed after recording its progress. */
+/** Pruning threw a non-Error value and recorded its progress. */
 export const E_BACKUP_PRUNE_FAILURE = BackupPruneFailureException
 /** Operator connection teardown did not finish. */
 export const E_BACKUP_OPERATOR_CLEANUP = BackupOperatorCleanupException
-/** Another operation holds the archive lock. */
+/** An archive lock or an exclusive live database lock is unavailable. */
 export const E_BACKUP_LOCKED = BackupLockedException
 /** The SQLite source fails an operation requirement. */
 export const E_BACKUP_SOURCE = BackupSourceException
