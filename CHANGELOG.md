@@ -2,9 +2,12 @@
 
 ## Unreleased
 
-- Add a documentation site and generated API reference, with source links that work in a fresh checkout.
-- Publish the documentation on GitHub Pages and show how to verify a specific recovery point.
-- Fix the `./commands` type declarations: `getCommand` now returns the command class instead of `any`, and the declarations compile with `skipLibCheck` off.
+## 0.11.2 - 2026-12-11
+
+- Fix the public `./commands` declarations so `getCommand` returns the command class or `null`.
+  Consumers can compile with `skipLibCheck` disabled.
+- Publish the documentation site and generated API reference, including a guide for verifying a
+  specific recovery point.
 
 ## 0.11.1 - 2026-12-07
 
