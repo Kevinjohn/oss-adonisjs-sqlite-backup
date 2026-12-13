@@ -30,6 +30,7 @@ Run the repository scripts, not the bare tools. They carry the flags used by CI.
 | `pnpm typecheck`          | Runs TypeScript without emitting                                                                                                                                        |
 | `pnpm quick:test`         | Runs the Japa test suite                                                                                                                                                |
 | `pnpm test`               | Runs `pnpm lint` and `pnpm quick:test` with coverage gates                                                                                                              |
+| `pnpm check`              | Runs formatting, lint, typecheck and the covered SQLite suite                                                                                                           |
 | `pnpm build`              | Compiles to `build/` and emits declarations and stubs                                                                                                                   |
 | `pnpm test:built-exports` | After `pnpm build`, checks every built entry point and the packed file list                                                                                             |
 | `pnpm test:consumer`      | Packs the package and runs it in consumer applications at the peer floors and the latest peers (`--profile=floor\|latest\|all`, `--package=<archive.tgz or https URL>`) |
