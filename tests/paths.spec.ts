@@ -400,7 +400,16 @@ test.group('kernel-faithful paths', (group) => {
       `${root}/file/`,
     ]) {
       assert.throws(() => resolveFilesystemPath(path), /non-directory/)
-      assert.throws(() => realpathSync.native(path), /ENOTDIR/)
+    }
+    assert.throws(() => realpathSync.native(`${root}/file/inner.db`), /ENOTDIR/)
+    if (process.platform === 'darwin') {
+      assert.throws(() => realpathSync.native(`${root}/file/../new.db`), /ENOENT/)
+      assert.equal(realpathSync.native(`${root}/file/.`), `${real}/file`)
+      assert.equal(realpathSync.native(`${root}/file/`), `${real}/file`)
+    } else {
+      assert.throws(() => realpathSync.native(`${root}/file/../new.db`), /ENOTDIR/)
+      assert.throws(() => realpathSync.native(`${root}/file/.`), /ENOTDIR/)
+      assert.throws(() => realpathSync.native(`${root}/file/`), /ENOTDIR/)
     }
     assert.throws(() => resolveFilesystemPath(`${root}/missing/../x.db`), /after a missing folder/)
     assert.throws(() => resolveFilesystemPath(`${root}/missing/./x.db`), /after a missing folder/)
@@ -433,13 +442,20 @@ test.group('kernel-faithful paths', (group) => {
     }
   })
 
-  test('Z3: 40 symlink hops resolve, 41 are refused, as the kernel does', ({ assert }) => {
+  test('Z3: 40 symlink hops resolve and 41 are refused', ({ assert }) => {
     writeFileSync(join(root, 'f'), '')
     symlinkSync('f', join(root, 'l1'))
     for (let i = 2; i <= 41; i++) symlinkSync(`l${i - 1}`, join(root, `l${i}`))
-    assert.equal(resolveFilesystemPath(join(root, 'l40')), realpathSync.native(join(root, 'l40')))
-    assert.throws(() => realpathSync.native(join(root, 'l41')), /ELOOP/)
+    assert.equal(resolveFilesystemPath(join(root, 'l40')), join(realpathSync(root), 'f'))
     assert.throws(() => resolveFilesystemPath(join(root, 'l41')), /too many symlinks/)
+    if (process.platform === 'darwin') {
+      // macOS's kernel refuses this chain before Linux's 40-hop limit.
+      assert.throws(() => realpathSync.native(join(root, 'l40')), /ELOOP/)
+      assert.throws(() => realpathSync.native(join(root, 'l41')), /ELOOP/)
+    } else {
+      assert.equal(realpathSync.native(join(root, 'l40')), join(realpathSync(root), 'f'))
+      assert.throws(() => realpathSync.native(join(root, 'l41')), /ELOOP/)
+    }
   })
 
   test('swap race: a folder swapped back before the post-copy check is typed and cleaned', async ({
