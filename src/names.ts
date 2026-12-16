@@ -1,7 +1,7 @@
 import { E_BACKUP_UNSAFE } from './errors.ts'
 
 /** Bundle directory names: UTC timestamp, millisecond precision, strictly increasing per directory. */
-export const BUNDLE_RE = /^bak-utc-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(\d{3})$/
+const BUNDLE_RE = /^bak-utc-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(\d{3})$/
 export const READY = 'READY'
 export const DATABASE = 'db.sqlite'
 export const MANIFEST = 'manifest.json'

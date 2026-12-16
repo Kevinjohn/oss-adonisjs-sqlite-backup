@@ -44,7 +44,7 @@ import type {
 } from './types.ts'
 
 /** A clock-step allowance: a newest bundle further ahead of the clock than this is refused. */
-export const MAX_FUTURE_MS = 24 * 60 * 60 * 1000
+const MAX_FUTURE_MS = 24 * 60 * 60 * 1000
 
 /**
  * Every real directory (not a symlink) with a valid bundle name, READY or not, oldest first.
