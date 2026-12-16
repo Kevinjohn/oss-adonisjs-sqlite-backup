@@ -19,6 +19,7 @@ As a host operator, I want to stage and verify a selected bundle at a new path s
 
 - The service resolves the live path from Lucid. Standalone callers supply the live database path for the target safety check and use the archive instance’s directory. Both methods return `{ bundle, target }` on success.
 - The operation refuses a backup root, including a `--directory` override, that is writable by group or others (`E_BACKUP_UNSAFE`), the live database and its `-wal`, `-shm` or `-journal` sidecars, an existing target/sidecar (including dangling symlink), missing folder, or target inside backup root.
+- Give a file path without a trailing slash. The [path resolver](../../src/paths.ts) follows up to 40 symbolic links and refuses traversal through a regular file or `.` and `..` after a missing folder. The operating system can reject a shorter chain. If the SQLite driver would change the resolved filename, choose another target before retrying.
 - With [Archive authentication](../REFERENCE.md#archive-authentication) enabled, a missing or invalid signature, or a signed manifest not bound to its folder name, fails with `E_BACKUP_INVALID` before any target file is copied. An explicit root override retains the app’s configured key.
 - It copies exclusively to the target, sets mode `0600`, and rechecks size, SHA-256, integrity, foreign keys and migration journal against the bundle manifest. If chmod, validation or sync fails before return it attempts to remove only its own staged file. If removal also fails, a native `AggregateError` holds the staging failure first and the removal failure second, with the staging failure as its `cause`. Find the removal failure in `errors.BackupErrorDetails.get(error)?.cleanupError`. The owned file can remain. Confirm it belongs to this attempt before removing it and retrying.
 - A copy error is classified and rethrown without entering the post-copy cleanup block. Identity capture and path resolution after the copy also precede that block. Inspect the chosen target before retrying because a partial or unverified file may remain.
@@ -33,7 +34,7 @@ As a host operator, I want to stage and verify a selected bundle at a new path s
 ```mermaid
 flowchart TD
     A["Operator chooses a new target and optionally names the intended bundle"] --> B{"Backup root not group/other-writable, target safe and absent?"}
-    B -->|No| C["Refuse before replacing any file"]
+    B -->|No| C["Correct the path or permissions before retrying. No copy was made"]
     B -->|Yes| B1["Select named bundle or newest READY by name"]
     B1 --> S{"Selected bundle readable and manifest valid under configured policy?"}
     S -->|No| C
@@ -60,10 +61,13 @@ flowchart TD
     A["DbBackup.run restore-prepare case"] --> B["Require target and call SqliteBackup.prepareRestore"]
     B --> B0["Service resolves archive and configured live source; passes configured authenticity"]
     S0["BackupArchive.prepareRestore passes target, livePath, instance directory and authenticity"] --> B1
-    B0 --> B1["prepareRestore resolves target; reject trailing slash or driver-reinterpreted filename"]
-    B1 --> C["resolve paths; assertDirectory(root, { requirePrivateRoot: true }) refuses a group/other-writable root with E_BACKUP_UNSAFE"]
-    C --> D["Reject live/sidecar, existing target, missing parent or backup-root target"]
-    D --> SEL["requireSelectedBundle by name or newest READY by name"]
+    B0 --> B1["resolveFilesystemPath checks the target, then normalizeConfiguredSqliteFilename checks driver interpretation"]
+    B1 -->|Invalid path or changed filename| X0
+    B1 -->|Accepted| C["Resolve live and archive paths, then assertDirectory with requirePrivateRoot"]
+    C -->|Path or root error| X0
+    C --> D["Check live file, sidecars, target absence, parent and archive boundary"]
+    D -->|Unsafe| X0
+    D -->|Safe| SEL["requireSelectedBundle by name or newest READY by name"]
     SEL -->|Selection refused| X0["Throw before copying to target"]
     SEL -->|Selected| E["readManifest; authenticate when configured"]
     E -->|Invalid or missing marker, manifest or required signature| X0
@@ -83,4 +87,4 @@ flowchart TD
     J -->|API| R["Return result to host"]
 ```
 
-**Code references:** [command](../../commands/db_backup.ts), [service](../../src/sqlite_backup.ts), [prepareRestore](../../src/restore.ts), [path safety](../../src/paths.ts), [README restore contract](../../README.md#restoring).
+**Code references:** [command](../../commands/db_backup.ts), [service](../../src/sqlite_backup.ts), [prepareRestore](../../src/restore.ts), [path safety](../../src/paths.ts), [SQLite filename handling](../../src/source.ts), [README restore contract](../../README.md#restoring).
