@@ -14,7 +14,7 @@ import type { DirectoryLock, NativeDatabase } from './types.ts'
 export type { DirectoryLock }
 
 const DAMAGED = new Set(['SQLITE_NOTADB', 'SQLITE_CORRUPT'])
-export const MAX_LOCK_TIMEOUT_MS = 2_147_483_647
+const MAX_LOCK_TIMEOUT_MS = 2_147_483_647
 
 class LocalLockRegistry {
   static readonly #handlesByPath = new Map<string, WeakRef<NativeDatabase>>()
