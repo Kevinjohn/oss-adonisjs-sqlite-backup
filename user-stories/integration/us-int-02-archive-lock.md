@@ -4,7 +4,7 @@ As a host developer, I want to acquire the archive's directory lock so that a cu
 
 **Status:** Public API.
 **Access:** Host developer with write access to the prepared local backup root.
-**Entry:** Instantiate `BackupArchive(directory)` and call `archive.acquireLock(timeoutMs)` on the prepared local archive. Store the returned `DirectoryLock` and call `release()` in a finally block.
+**Entry:** Instantiate `BackupArchive(directory)` and call `archive.acquireLock(timeoutMs)` on the prepared local archive. Keep the returned `DirectoryLock` referenced until calling `release()` in a finally block. The underlying handle can close if collected.
 **Documentation:** [Archive locking and filesystem limits](../../README.md#limits).
 **Source:** [Lock implementation](../../src/lock.ts), [archive API](../../src/backup_archive.ts), [DirectoryLock type](../../src/types.ts).
 **Coverage:** [Process contention, cleanup and recovery tests](../../tests/lock.spec.ts), [damaged lock regressions](../../tests/rereview.spec.ts).
@@ -41,9 +41,9 @@ flowchart TD
     G -->|Safe; retry once| A
     G -->|Refused| H["Throw"]
     B -->|Other error| H
-    B -->|Held| D["Return DirectoryLock"]
+    B -->|Held| D["Register the native handle and return DirectoryLock"]
     D --> E["release attempts rollback then close"]
-    E -->|Close failed| F["Report error and allow retry"]
+    E -->|Close failed| F["Report close error, or both errors if rollback failed; allow retry"]
     E -->|Close succeeds| I["Mark released; throw rollback error if any"]
     I --> J["Later release is a no-op"]
 ```

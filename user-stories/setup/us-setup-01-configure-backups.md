@@ -11,7 +11,7 @@ As an application operator, I want to configure the Lucid connection, private ba
 
 ## Acceptance criteria
 
-- In a TypeScript host, the installed `@kevinjohn/adonisjs-sqlite-backup/commands` entry resolves with library declaration checking enabled. `getMetaData()` returns Ace metadata, and `getCommand(metadata)` returns a typed Ace command class or `null`. See the [shipped declaration](../../commands/main.d.ts).
+- In a TypeScript host, the installed `@kevinjohn/adonisjs-sqlite-backup/commands` entry resolves with library declaration checking enabled. `getMetaData()` resolves to `CommandMetaData[]`, and `getCommand(metaData)` resolves to `typeof BaseCommand | null`. See the [shipped declaration](../../commands/main.d.ts).
 
 | Config key      | Control                   | Required/default/conditions                                                                                                             |
 | --------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -57,7 +57,7 @@ Scope: operator setup and backup-root behaviour in service and command entry poi
 ```mermaid
 flowchart TD
     A["configure(command) creates stub only if absent; registers provider and both command loaders"] --> B["Generated config uses defineConfig when loaded"]
-    A -.-> T["TypeScript resolves the package commands declaration; Ace loads command metadata and classes"]
+    A -.-> T["The build copies commands/main.d.ts over the Ace indexer declaration; the installed loader exposes getMetaData and getCommand"]
     B -->|Invalid| X1["Throw InvalidArgumentsException"]
     B -->|Loaded| B0["Resolve provider lazy singleton"]
     B0 --> B1{"Backup config present?"}
@@ -86,4 +86,4 @@ flowchart TD
     L["BackupArchive.acquireLock on caller-provided root"] --> L1["acquireLock operates on existing root; caller ensures privacy"]
 ```
 
-**Code references:** [configure hook](../../configure.ts), [provider](../../providers/sqlite_backup_provider.ts), [config validation](../../src/define_config.ts), [service preparation, create and prune](../../src/sqlite_backup.ts), [prune root check](../../src/prune.ts), [standalone archive export](../../index.ts), [lock implementation](../../src/lock.ts), [db:backup create preparation](../../commands/db_backup.ts), [README startup contract](../../README.md#service-and-configuration).
+**Code references:** [configure hook](../../configure.ts), [build and export map](../../package.json), [loader declaration](../../commands/main.d.ts), [provider](../../providers/sqlite_backup_provider.ts), [config validation](../../src/define_config.ts), [service preparation, create and prune](../../src/sqlite_backup.ts), [prune root check](../../src/prune.ts), [standalone archive export](../../index.ts), [lock implementation](../../src/lock.ts), [db:backup create preparation](../../commands/db_backup.ts), [README startup contract](../../README.md#service-and-configuration).

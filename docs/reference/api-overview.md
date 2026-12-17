@@ -16,6 +16,10 @@ The root exports [`BackupArchive`](https://github.com/Kevinjohn/oss-adonisjs-sql
 [`SqliteBackup`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/blob/main/src/sqlite_backup.ts) for operations using application configuration, and
 [`OperatorDatabase`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/blob/main/src/operator.ts) for exclusive database maintenance.
 
+The installed `/commands` entry includes [an Ace loader declaration](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/blob/main/commands/main.d.ts).
+`getMetaData()` resolves to Ace command metadata. `getCommand(metaData)` resolves to a command class
+or `null`. The loader provides `db:backup` and `db:upgrade`.
+
 ## Generate and preview the API reference
 
 From the repository root with Node.js 24 and pnpm, install the locked dependencies and start the
