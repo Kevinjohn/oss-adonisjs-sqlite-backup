@@ -189,8 +189,8 @@ Migrations start only after backup creation resolves successfully, including cre
 
 Prune scans the resolved archive root. A separate `pre-migration` directory stays outside that
 scan. Its bundles can become subject to retention if it resolves to the archive root through a
-symlink or if you later use a pre-migration destination as the archive root. Nothing removes
-pre-migration bundles automatically. To bound them, prune that directory explicitly, for example
+symlink or if you later use a pre-migration destination as the archive root. To bound a separate
+pre-migration archive, prune that directory explicitly, for example
 `node ace db:backup prune --keep 3 --directory storage/backups/pre-migration`, or
 `--directory <database>.backups` when no backup directory is configured. That run also clears
 unfinished bundles left by an interrupted upgrade.
