@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "exclude": [
+    "node_modules",
+    "build",
+    "tmp/**",
+    "examples/**",
+    "stubs/**",
+    "bin/packed_consumer_commands.ts",
+    "tests/**",
+    "bin/**",
+    "docs/**"
+  ]
+}

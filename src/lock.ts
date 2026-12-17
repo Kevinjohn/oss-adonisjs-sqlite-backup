@@ -11,8 +11,6 @@ import { LOCK_FILE } from './names.ts'
 import { openDatabase } from './native.ts'
 import type { DirectoryLock, NativeDatabase } from './types.ts'
 
-export type { DirectoryLock }
-
 const DAMAGED = new Set(['SQLITE_NOTADB', 'SQLITE_CORRUPT'])
 const MAX_LOCK_TIMEOUT_MS = 2_147_483_647
 
