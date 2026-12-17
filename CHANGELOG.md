@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.11.3 - 2026-12-17
+
+- Clarify backup, restore and operator guidance. Improve build declarations and private package internals, and align the development toolchain and suite verification.
+
 ## 0.11.2 - 2026-12-11
 
 - Fix the public `./commands` declarations so `getCommand` returns the command class or `null`.
