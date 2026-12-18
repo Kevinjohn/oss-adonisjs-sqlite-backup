@@ -2,8 +2,8 @@
 
 ## Prepare a restore
 
-Restore preparation verifies a selected bundle, copies it to a new target, and verifies the staged
-copy. It does not replace the live database or its `-wal` and `-shm` sidecars. Keep the target's
+Restore preparation checks the target, reads the selected bundle’s manifest and authenticates it
+when configured. It then copies the database to a new target and verifies the staged copy. It does not replace the live database or its `-wal` and `-shm` sidecars. Keep the target's
 parent writable only by trusted users, inspect the staged file, then switch the application to it
 through your own maintenance procedure.
 
@@ -12,7 +12,9 @@ node ace db:backup restore-prepare --target /srv/app/recovery.sqlite
 ```
 
 The default is the newest `READY` bundle by name. If that bundle is invalid, the command fails
-without falling back. Select an intended bundle explicitly with `--bundle name`.
+without falling back. Select an intended bundle explicitly with `--bundle name`. If copying or
+recording the staged file’s identity fails, inspect the target before retrying. A partial or
+unverified file may remain. Confirm it belongs to that attempt before removing it.
 
 ## Authenticate bundles moved between hosts
 

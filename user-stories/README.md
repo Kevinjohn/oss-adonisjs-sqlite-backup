@@ -2,7 +2,7 @@
 
 Operator journeys for configuring the SQLite source and private backup root, creating and inspecting bundles, staging a restore copy, pruning retained data, backing up before migrations, and checking operator preconditions for stopped-server commands. The catalogue also covers programmatic backups, archive coordination and service overrides for tests.
 
-Reviewed source: [`281e193a2f22e767cc267fdaea46592bc3130e2a`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/commit/281e193a2f22e767cc267fdaea46592bc3130e2a) (`main`, package v0.11.1). All 11 story IDs carry forward from the full review at `c3ec99e`. This release review covers the installed Ace command types and the published operator guides.
+Reviewed [`main` at `b46e5e7097e8308984fb5ed4e33d5fabe790b4d5`](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/commit/b46e5e7097e8308984fb5ed4e33d5fabe790b4d5). The latest pre-release is v0.11.2. The preceding source review covered `db65c08904e56400e0473190f7ab6f584ddfe1e0` in [PR #233](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/pull/233), following the catalogue reconciliation at `281e193` in [PR #227](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/pull/227). All 11 stories carry forward. The [restore story](prepare-restore/us-op-04-prepare-restore.md) explains which target paths fail before copying and when to inspect a staged file before retrying.
 
 The README and source define available operations. “Operator” describes where the operation runs; it is not evidence of runtime verification.
 

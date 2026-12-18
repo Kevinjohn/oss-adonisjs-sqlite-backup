@@ -37,9 +37,10 @@ table exists, Lucid reports at least one migration, and none are pending, it ski
 Migrations begin only after backup creation, including finalization, succeeds.
 
 The configured backup retention scan uses its resolved archive root. The separate pre-migration
-directory is not scanned automatically unless it resolves to that root, such as through a symlink.
-Nothing automatically removes pre-migration bundles. Prune that directory explicitly when you need
-to bound its size, for example:
+directory stays outside the configured scan while it resolves to a distinct path. It can become
+subject to retention if a symlink resolves it to the archive root or if you later make the
+pre-migration destination the configured root. To bound a separate pre-migration archive, prune
+that directory explicitly:
 
 ```sh
 node ace db:backup prune --keep 3 --directory storage/backups/pre-migration
@@ -58,6 +59,9 @@ lock wait is zero. Create, `db:upgrade`, and cooperative prune poll without bloc
 synchronous prune and the Ace prune command block the thread while waiting for a holder in another
 process, and immediately fail if the holder is an operation on the same event loop.
 
-The stopped-server `OperatorDatabase` API is for maintenance that needs the application server to
-be stopped. It takes an explicit confirmation flag before exposing the database path and manages an
-exclusive SQLite maintenance lease; see the [API overview](../reference/api-overview.md).
+The host operator stops the application and confirms it through the host command.
+`OperatorDatabase.databasePath(confirmServerStopped)` requires explicit confirmation and checks
+that the Lucid primary connection uses `better-sqlite3` with `pool.max: 1` and an existing regular
+database file. Call it before opening a connection. Then call `run(work)` on the same instance
+to acquire the exclusive database lock and pass the pinned native handle to the callback. A locked
+run consumes the confirmation. Confirm again before the next locked run. [Operator API](../reference/api-overview.md)

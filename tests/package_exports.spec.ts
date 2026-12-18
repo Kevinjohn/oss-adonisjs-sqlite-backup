@@ -1,5 +1,5 @@
 import { rejects } from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { IgnitorFactory } from '@adonisjs/core/factories'
 import { test } from '@japa/runner'
 import type { SqliteBackup } from '../src/sqlite_backup.ts'
@@ -46,6 +46,11 @@ async function importInBootedApp(specifier: string, binding: object) {
 
 if (process.env.TEST_BUILT_EXPORTS === '1') {
   test.group('built package exports', () => {
+    test('build excludes tests and tooling directories', ({ assert }) => {
+      const entries = readdirSync(new URL('../build/', import.meta.url))
+      for (const directory of ['tests', 'bin']) assert.notInclude(entries, directory)
+    })
+
     test('declares exactly the checked entry points', ({ assert }) => {
       assert.deepEqual(Object.keys(exportsMap).sort(), Object.keys(runtimeNames).sort())
     })

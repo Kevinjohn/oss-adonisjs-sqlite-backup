@@ -6,7 +6,7 @@
 [![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933)](package.json)
 [![AdonisJS 7](https://img.shields.io/badge/AdonisJS-7-5a45ff)](https://adonisjs.com)
 
-> Latest pre-release: [v0.11.2](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/tree/v0.11.2). Install from GitHub releases.
+> Latest pre-release: [v0.11.3](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/tree/v0.11.3). Install from GitHub releases.
 
 SQLite backup and safe upgrade tooling for AdonisJS 7 Lucid apps (`better-sqlite3`):
 
@@ -36,14 +36,14 @@ verified file so you switch over only when ready.
 
 ## Install
 
-To install the latest pre-release, v0.11.2, use the commands below. These commands install that
+To install the latest pre-release, v0.11.3, use the commands below. These commands install that
 release; changes listed under `Unreleased` in the main branch's changelog are not included. It
 requires Node.js 24+, AdonisJS 7, Lucid 22, `better-sqlite3` 13 and `@adonisjs/assembler` (dev
 dependency for configure) on Linux/macOS (Windows is not supported)
-([0.11.2 release notes](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/tag/v0.11.2)):
+([0.11.3 release notes](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/tag/v0.11.3)):
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.11.2/kevinjohn-adonisjs-sqlite-backup-0.11.2.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.11.3/kevinjohn-adonisjs-sqlite-backup-0.11.3.tgz
 node ace configure @kevinjohn/adonisjs-sqlite-backup
 ```
 
@@ -189,8 +189,8 @@ Migrations start only after backup creation resolves successfully, including cre
 
 Prune scans the resolved archive root. A separate `pre-migration` directory stays outside that
 scan. Its bundles can become subject to retention if it resolves to the archive root through a
-symlink or if you later use a pre-migration destination as the archive root. Nothing removes
-pre-migration bundles automatically. To bound them, prune that directory explicitly, for example
+symlink or if you later use a pre-migration destination as the archive root. To bound a separate
+pre-migration archive, prune that directory explicitly, for example
 `node ace db:backup prune --keep 3 --directory storage/backups/pre-migration`, or
 `--directory <database>.backups` when no backup directory is configured. That run also clears
 unfinished bundles left by an interrupted upgrade.
