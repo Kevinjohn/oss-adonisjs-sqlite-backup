@@ -5,6 +5,13 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { listArchiveProblems, readArchive, type PackedManifest } from './package_contents.ts'
 import {
+  assertCandidatePath,
+  digest,
+  readSuiteArchives,
+  verifyCandidate,
+  writeSuiteEvidence,
+} from './suite_artifacts.ts'
+import {
   acquireLock,
   ConsumerUsageError,
   consumerUsage,
@@ -238,12 +245,23 @@ try {
   const workspace = await makeTemporary('sqlite_backup_archive_')
   // Every consumer installs this one private copy, so a rebuild cannot change it mid-run.
   const archive = join(workspace, 'package.tgz')
-  if (options.archive === undefined) await packCheckout(archive)
-  else await copyArchive(options.archive, archive)
+  const suiteCandidate = process.env.SUITE_CANDIDATE_TARBALL
+  assertCandidatePath(options.archive)
+  await readSuiteArchives()
+  if (options.archive === undefined && suiteCandidate === undefined) await packCheckout(archive)
+  else await copyArchive(suiteCandidate ?? options.archive!, archive)
+  const suiteSha256 = suiteCandidate ? await verifyCandidate(suiteCandidate) : undefined
+  if (suiteSha256 && (await digest(archive)) !== suiteSha256)
+    throw new Error('Copied candidate archive digest mismatch')
   const { files, manifest } = readArchive(archive)
   const problems = listArchiveProblems(files, manifest)
   if (problems.length) throw new Error(`The archive is not the package:\n${problems.join('\n')}`)
   for (const profile of options.profiles) await checkProfile(profile, archive, manifest)
+  if (suiteSha256) {
+    if (options.profiles.length !== 1)
+      throw new Error('Suite evidence requires exactly one profile per invocation')
+    await writeSuiteEvidence(manifest.name, manifest.version, suiteSha256, options.profiles[0])
+  }
   console.log(`[consumer] Complete: ${options.profiles.join(', ')}`)
 } catch (error) {
   console.error(`[consumer] FAILED: ${error instanceof Error ? error.message : String(error)}`)
