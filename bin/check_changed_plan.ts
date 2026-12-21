@@ -45,7 +45,7 @@ const docsInputs = [
 const isDocsInput = (path: string) =>
   path.endsWith('.md') ||
   docsInputs.includes(path) ||
-  /^(docs|\.vitepress|patches|src|providers|services|commands|stubs)\//.test(path)
+  /^(docs|patches|src|providers|services|commands|stubs)\//.test(path)
 
 const isSpec = (path: string) => /^tests\/.+\.spec\.ts$/.test(path)
 // These specs check the built package and register no tests without TEST_BUILT_EXPORTS=1.

@@ -4,9 +4,6 @@ import { nav, sidebar } from './navigation.ts'
 const repository = 'https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup'
 
 export default defineConfig({
-  srcDir: 'docs',
-  outDir: 'docs/.vitepress/dist',
-  cacheDir: 'docs/.vitepress/cache',
   title: 'SQLite Backup for AdonisJS',
   description: 'Verified SQLite backup and prepare-only restore for AdonisJS 7 Lucid apps',
   base: '/oss-adonisjs-sqlite-backup/',
