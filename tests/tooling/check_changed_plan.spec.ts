@@ -109,9 +109,9 @@ test('lockfile and workspace changes run lint and typecheck', ({ assert }) => {
 
 test('docs inputs select source checking and a site build', ({ assert }) => {
   for (const path of [
-    'CONTRIBUTING.md',
+    '.github/CONTRIBUTING.md',
     'docs/guide/getting-started.md',
-    '.vitepress/navigation.ts',
+    'docs/.vitepress/navigation.ts',
     'bin/docs_check.ts',
     'index.ts',
     'typedoc.json',
@@ -131,7 +131,7 @@ test('docs inputs select source checking and a site build', ({ assert }) => {
 })
 
 test('deleted documentation inputs select docs checks even under --static', ({ assert }) => {
-  for (const path of ['CONTRIBUTING.md', 'typedoc.json']) {
+  for (const path of ['.github/CONTRIBUTING.md', 'typedoc.json']) {
     const changes = [{ path, deleted: true }]
     const commands = readPlannedCommands(planChangedChecks(changes))
     assert.deepEqual(commands['docs check'], ['pnpm', 'docs:check'], path)

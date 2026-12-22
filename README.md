@@ -242,8 +242,8 @@ Import `errors` from `@kevinjohn/adonisjs-sqlite-backup`. The package codes
 - **User stories**: [user-stories/README.md](user-stories/README.md) — source-reviewed backup,
   verify, prune, `db:upgrade`, restore-prepare and `OperatorDatabase` flows with Mermaid diagrams.
 - **Design decisions**: [DECISIONS.md](DECISIONS.md) — standalone API adoption and Ace binding resolution.
-- **Project files**: [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md),
-  [SECURITY.md](SECURITY.md).
+- **Project files**: [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](.github/CONTRIBUTING.md),
+  [SECURITY.md](.github/SECURITY.md).
 
 ## License
 
