@@ -10,7 +10,7 @@
 
 ## Local setup
 
-You need Node.js 24 and pnpm on a POSIX system (Linux or macOS). The repository pins Node 24 in
+You need Node.js 24 (24.11.1 or later) and pnpm on a POSIX system (Linux or macOS). The repository pins Node 24 in
 `.nvmrc`; `better-sqlite3` is compiled against it and the tests fail under other versions.
 
 ```sh

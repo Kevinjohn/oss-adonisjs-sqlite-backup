@@ -22,7 +22,7 @@ or `null`. The loader provides `db:backup` and `db:upgrade`.
 
 ## Generate and preview the API reference
 
-From the repository root with Node.js 24 and pnpm, install the locked dependencies and start the
+From the repository root with Node.js 24 (24.11.1 or later) and pnpm, install the locked dependencies and start the
 documentation development server.
 
 ```sh

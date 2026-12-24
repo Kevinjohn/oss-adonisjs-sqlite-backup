@@ -7,7 +7,7 @@ macOS. Windows is unsupported. Install the latest pre-release from the release t
 changes on the repository's main branch are not included in that tarball.
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.11.3/kevinjohn-adonisjs-sqlite-backup-0.11.3.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.11.4/kevinjohn-adonisjs-sqlite-backup-0.11.4.tgz
 node ace configure @kevinjohn/adonisjs-sqlite-backup
 ```
 
