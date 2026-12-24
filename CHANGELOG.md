@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require Node.js 24.11.1 or later.
+
 ## 0.11.3 - 2026-12-17
 
 - Clarify backup, restore and operator guidance. Improve build declarations and private package internals, and align the development toolchain and suite verification.

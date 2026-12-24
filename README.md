@@ -3,7 +3,7 @@
 [![coverage](https://codecov.io/gh/Kevinjohn/oss-adonisjs-sqlite-backup/branch/main/graph/badge.svg)](https://app.codecov.io/gh/Kevinjohn/oss-adonisjs-sqlite-backup)
 
 [![checks](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/actions/workflows/checks.yml)
-[![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933)](package.json)
+[![Node.js 24.11.1+](https://img.shields.io/badge/node-%3E%3D24.11.1-339933)](package.json)
 [![AdonisJS 7](https://img.shields.io/badge/AdonisJS-7-5a45ff)](https://adonisjs.com)
 
 > Latest pre-release: [v0.11.3](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/tree/v0.11.3). Install from GitHub releases.
@@ -38,7 +38,7 @@ verified file so you switch over only when ready.
 
 To install the latest pre-release, v0.11.3, use the commands below. These commands install that
 release; changes listed under `Unreleased` in the main branch's changelog are not included. It
-requires Node.js 24+, AdonisJS 7, Lucid 22, `better-sqlite3` 13 and `@adonisjs/assembler` (dev
+requires Node.js 24.11.1+, AdonisJS 7, Lucid 22, `better-sqlite3` 13 and `@adonisjs/assembler` (dev
 dependency for configure) on Linux/macOS (Windows is not supported)
 ([0.11.3 release notes](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/tag/v0.11.3)):
 

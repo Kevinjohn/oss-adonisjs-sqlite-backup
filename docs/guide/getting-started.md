@@ -2,7 +2,7 @@
 
 ## Requirements
 
-The package supports Node.js 24 or newer, AdonisJS 7, Lucid 22, `better-sqlite3` 13, and Linux or
+The package supports Node.js 24.11.1 or newer, AdonisJS 7, Lucid 22, `better-sqlite3` 13, and Linux or
 macOS. Windows is unsupported. Install the latest pre-release from the release tarball; unreleased
 changes on the repository's main branch are not included in that tarball.
 
