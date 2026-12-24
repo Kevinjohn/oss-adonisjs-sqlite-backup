@@ -6,7 +6,7 @@
 [![Node.js 24.11.1+](https://img.shields.io/badge/node-%3E%3D24.11.1-339933)](package.json)
 [![AdonisJS 7](https://img.shields.io/badge/AdonisJS-7-5a45ff)](https://adonisjs.com)
 
-> Latest pre-release: [v0.11.3](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/tree/v0.11.3). Install from GitHub releases.
+> Latest pre-release: [v0.11.4](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/tree/v0.11.4). Install from GitHub releases.
 
 SQLite backup and safe upgrade tooling for AdonisJS 7 Lucid apps (`better-sqlite3`):
 
@@ -36,14 +36,14 @@ verified file so you switch over only when ready.
 
 ## Install
 
-To install the latest pre-release, v0.11.3, use the commands below. These commands install that
+To install the latest pre-release, v0.11.4, use the commands below. These commands install that
 release; changes listed under `Unreleased` in the main branch's changelog are not included. It
 requires Node.js 24.11.1+, AdonisJS 7, Lucid 22, `better-sqlite3` 13 and `@adonisjs/assembler` (dev
 dependency for configure) on Linux/macOS (Windows is not supported)
-([0.11.3 release notes](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/tag/v0.11.3)):
+([0.11.4 release notes](https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/tag/v0.11.4)):
 
 ```sh
-pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.11.3/kevinjohn-adonisjs-sqlite-backup-0.11.3.tgz
+pnpm add https://github.com/Kevinjohn/oss-adonisjs-sqlite-backup/releases/download/v0.11.4/kevinjohn-adonisjs-sqlite-backup-0.11.4.tgz
 node ace configure @kevinjohn/adonisjs-sqlite-backup
 ```
 
