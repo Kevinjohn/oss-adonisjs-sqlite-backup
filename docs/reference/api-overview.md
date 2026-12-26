@@ -30,6 +30,6 @@ pnpm install --frozen-lockfile
 pnpm docs:dev
 ```
 
-Open the URL VitePress prints and select **API** in the navigation. The generated reference is at
+Open the URL Astro prints and select **Generated API** in the sidebar. The generated reference is at
 `/reference/api/` under the site's base path. To generate the API and build the complete static site,
 run `pnpm docs:build`. To generate only the TypeDoc Markdown, run `pnpm docs:api`.

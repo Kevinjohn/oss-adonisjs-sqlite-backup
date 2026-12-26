@@ -2,3 +2,5 @@ build/
 coverage/
 pnpm-lock.yaml
 docs/reference/api/
+docs/dist/
+docs/.astro/

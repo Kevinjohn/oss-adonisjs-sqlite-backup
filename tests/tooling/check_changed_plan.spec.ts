@@ -111,7 +111,7 @@ test('docs inputs select source checking and a site build', ({ assert }) => {
   for (const path of [
     '.github/CONTRIBUTING.md',
     'docs/guide/getting-started.md',
-    'docs/.vitepress/navigation.ts',
+    'docs/src/sidebar.mjs',
     'bin/docs_check.ts',
     'index.ts',
     'typedoc.json',

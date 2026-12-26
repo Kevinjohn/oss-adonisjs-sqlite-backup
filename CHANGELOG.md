@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Move the guides and generated API reference to Astro Starlight. The documentation build checks
+  local links, assets and heading anchors in the downloadable site.
+
 ## 0.11.4 - 2026-12-24
 
 - Require Node.js 24.11.1 or later.
