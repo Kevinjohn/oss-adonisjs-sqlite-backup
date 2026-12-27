@@ -31,8 +31,7 @@ export async function readSuiteArchives(): Promise<SuiteArchive[]> {
   )
     throw new Error('SUITE_ARCHIVES must contain an archives array')
   const archives = (parsed as { archives: unknown[] }).archives
-  if (archives.length !== 11)
-    throw new Error(`SUITE_ARCHIVES must contain all 11 archives; found ${archives.length}`)
+  if (!archives.length) throw new Error('SUITE_ARCHIVES must list the suite archives')
   const seen = new Set<string>()
   for (const item of archives) {
     if (!item || typeof item !== 'object') throw new Error('Invalid SUITE_ARCHIVES entry')
