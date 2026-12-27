@@ -41,12 +41,13 @@ Run the repository scripts, not the bare tools. They carry the flags used by CI.
 After installing dependencies with `pnpm install --frozen-lockfile`, use these scripts from the
 repository root.
 
-| Script            | What it does                                                                                                          |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `pnpm docs:check` | Checks local links, heading anchors and marked source examples in authored Markdown. Runs in a fresh source checkout. |
-| `pnpm docs:api`   | Generates the public API Markdown from TypeScript with TypeDoc.                                                       |
-| `pnpm docs:dev`   | Generates the API Markdown and starts the VitePress development server.                                               |
-| `pnpm docs:build` | Generates the API Markdown and builds the VitePress site.                                                             |
+| Script              | What it does                                                                                                          |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `pnpm docs:check`   | Checks local links, heading anchors and marked source examples in authored Markdown. Runs in a fresh source checkout. |
+| `pnpm docs:api`     | Generates the public API Markdown from TypeScript with TypeDoc.                                                       |
+| `pnpm docs:dev`     | Generates the API Markdown and starts the Astro development server.                                                   |
+| `pnpm docs:build`   | Generates the API Markdown and builds the Astro Starlight site.                                                       |
+| `pnpm docs:preview` | Serves the built site locally with search enabled.                                                                    |
 
 Generated API Markdown and site output are ignored by Git. `pnpm check:changed` selects
 `pnpm docs:check` and `pnpm docs:build` for changes to Markdown, docs tooling and configuration,
