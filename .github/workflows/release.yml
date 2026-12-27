@@ -39,14 +39,12 @@ jobs:
           fi
   readiness:
     needs: ci
-    uses: Kevinjohn/oss-adonisjs-code-conventions/.github/workflows/release-gate.yml@2df53803378ec415d22928db5cf360eab00bbc29
+    uses: Kevinjohn/oss-adonisjs-code-conventions/.github/workflows/release-gate.yml@9af9a6767fbbe83b8fb3e4f762be3a4c37bcc1f7
     permissions:
       contents: read
       actions: read
     with:
       readiness_run: ${{ inputs.readiness_run }}
-    secrets:
-      readiness_token: ${{ secrets.RELEASE_EVIDENCE_READ }}
   # Builds and consumer checks run with read-only credentials. The readiness job supplies
   # the archive that passed the independent release gate.
   package:
