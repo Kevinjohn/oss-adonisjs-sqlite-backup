@@ -7,7 +7,6 @@ if (mode === 'delayed-close') process.on('SIGTERM', () => {})
 process.on('message', (message) => {
   if (mode === 'delayed-close' && message === 'close-now') {
     process.exit(0)
-    return
   }
   if (message !== 'stop') return
   if (mode === 'no-stats') return
