@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.6 - 2026-12-29
+
+- Remove an unreachable return in the size measurement test fixture. The package API is unchanged.
+
 ## 0.11.5 - 2026-12-27
 
 - Move the guides and generated API reference to Astro Starlight. The documentation build checks
