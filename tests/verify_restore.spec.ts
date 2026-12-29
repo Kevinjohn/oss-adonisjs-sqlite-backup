@@ -137,6 +137,17 @@ test.group('verify and prepareRestore', (group) => {
     )
   })
 
+  test('verify rejects a wrong byte count when the database checksum still matches', ({
+    assert,
+  }) => {
+    const file = join(path, 'manifest.json')
+    const manifest = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(verifyBundle(directory, name).name, name)
+    chmodSync(file, 0o600)
+    writeFileSync(file, JSON.stringify({ ...manifest, bytes: manifest.bytes + 1 }))
+    assert.throws(() => verifyBundle(directory, name), errors.E_BACKUP_INVALID, /checksum/)
+  })
+
   test('verify catches damage that only the checksum can see', async ({ assert }) => {
     const db = join(path, 'db.sqlite')
     const bytes = readFileSync(db)
