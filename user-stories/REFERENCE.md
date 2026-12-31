@@ -7,6 +7,8 @@ Release v0.6.0 includes the standalone API and the `/testing` module. See
 
 See the [reviewed source revision](README.md) for the release baseline. Inventory covers Ace operations/options, config and provider, the container service, standalone exports, file/database effects, and operational documentation. Test links identify supporting scenarios; they do not imply execution.
 
+At v0.11.6, the backup and restore implementation remains the same as the prior v0.11.2 source review. The test runner now fails when no Japa tests execute or when any are skipped or pending. [US-OP-08](operations/us-op-08-verify-package-and-consumers.md) owns package and packed-consumer verification, including this result contract.
+
 ## Roles and boundaries
 
 - **Application operator:** configures the Lucid SQLite connection, backup root, startup preparation and scheduler.
@@ -33,6 +35,7 @@ The package exposes commands and APIs, not a graphical application workflow. `re
 | Operator preconditions | [package index](../index.ts)                                                                                                               | [OperatorDatabase](../src/operator.ts)                                                    |
 | Test service overrides | [fakeSqliteBackup and sqliteBackupFakes](../src/testing/main.ts), [provider](../providers/sqlite_backup_provider.ts)                       | [Proxy registry](../src/backup_fakes.ts), [disposable scope](../src/backup_fake_scope.ts) |
 | Prune                  | [SqliteBackup.prune](../src/sqlite_backup.ts), [BackupArchive.prune](../src/backup_archive.ts)                                             | [synchronous and cooperative drivers](../src/prune.ts)                                    |
+| Package verification   | [test runner](../bin/test.ts), [consumer CLI](../bin/test_consumer.ts), [release gate](../bin/release_check.sh)                            | [contributor checks](../.github/CONTRIBUTING.md)                                          |
 
 Standalone exports are in [the package index](../index.ts). The package root and `/types` expose `NativeDatabase`, `DirectoryLock`, `BackupErrorCode`, `SqliteBackupFake`, `SqliteBackupOverrides` and `SqliteBackupFakeManager` from [the shared types module](../src/types.ts). The [error module](../src/errors.ts) lists the recognised codes used by Ace. The [README](../README.md) is the user-facing contract for limitations, error codes and the fact that restore is preparation only.
 
