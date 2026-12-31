@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.7 - 2026-12-31
+
+### Changed
+
+- Document backup verification and test that a valid checksum cannot hide an incorrect file size.
+
 ## 0.11.6 - 2026-12-29
 
 - Remove an unreachable return in the size measurement test fixture. The package API is unchanged.
